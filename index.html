@@ -98,6 +98,107 @@
             pointer-events: auto;
             backdrop-filter: blur(4px);
         }
+
+        /* Visible Starting Player Coin-Flip Overlay */
+        #coin-toss-overlay {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(15, 23, 42, 0.92);
+            border: 2px solid var(--accent);
+            padding: 28px 32px;
+            border-radius: 18px;
+            text-align: center;
+            z-index: 600;
+            display: none;
+            width: 300px;
+            max-width: 85%;
+            box-shadow: 0 0 40px rgba(192, 132, 252, 0.45);
+            backdrop-filter: blur(6px);
+        }
+
+        #coin-toss-title {
+            font-size: 0.95rem;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            color: var(--text-muted);
+            margin-bottom: 16px;
+            font-weight: 700;
+        }
+
+        .coin-stage {
+            perspective: 800px;
+            width: 110px;
+            height: 110px;
+            margin: 0 auto 16px;
+        }
+
+        .coin-disc {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            transform-style: preserve-3d;
+            border-radius: 50%;
+        }
+
+        .coin-face {
+            position: absolute;
+            inset: 0;
+            border-radius: 50%;
+            backface-visibility: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            font-size: 1rem;
+            color: #1e293b;
+            padding: 8px;
+            box-sizing: border-box;
+            word-break: break-word;
+            line-height: 1.15;
+        }
+
+        .coin-front {
+            background: radial-gradient(circle at 30% 30%, #ffd09b, var(--p1));
+            border: 4px solid #ff7a00;
+            box-shadow: 0 0 22px rgba(255, 158, 61, 0.65);
+        }
+
+        .coin-back {
+            background: radial-gradient(circle at 30% 30%, #b4c6ff, var(--p2));
+            border: 4px solid #4d6bff;
+            box-shadow: 0 0 22px rgba(108, 142, 255, 0.65);
+            transform: rotateY(180deg);
+        }
+
+        @keyframes coin-flip-p1 {
+            0%   { transform: rotateY(0deg) scale(1); }
+            50%  { transform: rotateY(900deg) scale(1.22); }
+            100% { transform: rotateY(1800deg) scale(1); }
+        }
+
+        @keyframes coin-flip-p2 {
+            0%   { transform: rotateY(0deg) scale(1); }
+            50%  { transform: rotateY(990deg) scale(1.22); }
+            100% { transform: rotateY(1980deg) scale(1); }
+        }
+
+        .coin-disc.flip-p1 {
+            animation: coin-flip-p1 1.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        .coin-disc.flip-p2 {
+            animation: coin-flip-p2 1.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        #coin-toss-result {
+            font-size: 1.25rem;
+            font-weight: 800;
+            min-height: 1.6em;
+            color: var(--text-light);
+        }
         
         .rules-content {
             margin: 20px 0;
@@ -509,6 +610,7 @@
                 
                 <h3>Gameplay</h3>
                 <ul>
+                    <li>At the start of every game, a coin toss randomly selects which player goes first.</li>
                     <li>Each turn, you get 3 random dice numbers (<strong>Small:</strong> 1–4 | <strong>Standard:</strong> 1–6 | <strong>Large:</strong> 1–8)</li>
                     <li>Combine two numbers with an operation (+, −, ×, ÷)</li>
                     <li>Then combine the result with the third number using another operation</li>
@@ -667,6 +769,16 @@
             <button class="action-btn btn-finish" id="finish-btn" onclick="requestFinish()">Request Finish</button>
         </div>
         <div id="game-wrapper">
+            <div id="coin-toss-overlay">
+                <div id="coin-toss-title">Flipping for First Turn</div>
+                <div class="coin-stage">
+                    <div class="coin-disc" id="coin-disc">
+                        <div class="coin-face coin-front" id="coin-front-label">Player 1</div>
+                        <div class="coin-face coin-back" id="coin-back-label">Player 2</div>
+                    </div>
+                </div>
+                <div id="coin-toss-result"></div>
+            </div>
             <div id="game-over-overlay">
                 <h2 id="winner-text" style="margin-bottom: 15px; font-size: 2rem; text-shadow: 0 0 10px rgba(0,0,0,0.5);">Final Result</h2>
                 <p id="go-sub"></p>
@@ -735,6 +847,7 @@
     const svg = document.getElementById('board-svg');
     let names = ["Player 1", "Computer"];
     let currentPlayer = 1;
+    let startingPlayer = 1;
     let finishRequested = false;
     let activeDice = [];
     let firstNumIdx = null;
@@ -755,6 +868,7 @@
     let aiFirstNumIdx = null;
     let aiSecondNumIdx = null;
     let aiSelectedOp = null;
+    let tossTimers = [];
 
     function maxDieForBoard(board) {
         if (board === 'short') return 4;
@@ -772,6 +886,55 @@
             dot.style.backgroundColor = dotColor;
             t.appendChild(dot);
         }
+    }
+
+    function clearTossTimers() {
+        tossTimers.forEach(t => clearTimeout(t));
+        tossTimers = [];
+        const overlay = document.getElementById('coin-toss-overlay');
+        if (overlay) overlay.style.display = 'none';
+    }
+
+    // Visible coin-flip animation so both players see who is randomly chosen to start
+    function runStartingPlayerToss(chosenPlayer, onComplete) {
+        clearTossTimers();
+        isPlayerTurnActive = false;
+        activeDice = [];
+        renderNumbers();
+
+        const overlay = document.getElementById('coin-toss-overlay');
+        const titleEl = document.getElementById('coin-toss-title');
+        const disc = document.getElementById('coin-disc');
+        const frontLabel = document.getElementById('coin-front-label');
+        const backLabel = document.getElementById('coin-back-label');
+        const resultEl = document.getElementById('coin-toss-result');
+
+        frontLabel.textContent = names[0];
+        backLabel.textContent = names[1];
+        titleEl.textContent = 'Flipping for First Turn…';
+        resultEl.textContent = '';
+        resultEl.style.color = 'var(--text-light)';
+
+        setTurnBanner('Choosing First Player…', 'over-turn', null);
+
+        // Restart CSS animation cleanly
+        disc.className = 'coin-disc';
+        void disc.offsetWidth;
+        overlay.style.display = 'block';
+        disc.classList.add(chosenPlayer === 1 ? 'flip-p1' : 'flip-p2');
+
+        tossTimers.push(setTimeout(() => {
+            const winnerName = names[chosenPlayer - 1];
+            const isOnlineMe = gameMode === 'online' && om && om.seat === chosenPlayer;
+            titleEl.textContent = 'First Turn Selected';
+            resultEl.textContent = isOnlineMe ? `${winnerName} (You) go first!` : `${winnerName} goes first!`;
+            resultEl.style.color = chosenPlayer === 1 ? 'var(--p1)' : 'var(--p2)';
+        }, 1550));
+
+        tossTimers.push(setTimeout(() => {
+            overlay.style.display = 'none';
+            if (onComplete) onComplete();
+        }, 2850));
     }
 
     function selectMode(mode) {
@@ -822,10 +985,16 @@
         document.getElementById('game-header').style.display = 'flex';
         document.getElementById('game-layout').style.display = 'flex';
 
-        gameActive = true; 
+        gameActive = true;
+        finishRequested = false;
+        startingPlayer = Math.random() < 0.5 ? 1 : 2;
+        currentPlayer = startingPlayer;
         
         initGame();
-        updateTurnUI();
+        calculateScores();
+        runStartingPlayerToss(startingPlayer, () => {
+            if (gameActive) updateTurnUI();
+        });
     }
 
     async function makeAIMove() {
@@ -1118,7 +1287,8 @@
     }
 
     function nextTurn() {
-        if (finishRequested && currentPlayer === 2) {
+        const secondPlayerOfRound = startingPlayer === 1 ? 2 : 1;
+        if (finishRequested && currentPlayer === secondPlayerOfRound) {
             endGame();
         } else { 
             currentPlayer = currentPlayer === 1 ? 2 : 1; 
@@ -1465,6 +1635,11 @@
             t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
             return ((t ^ t >>> 14) >>> 0) / 4294967296;
         };
+    }
+    // Starting seat (1 or 2) derived from match seed so both players agree deterministically.
+    function firstPlayerFor(seed) {
+        const r = mulberry32((seed ^ 0x51ED270B) >>> 0);
+        return r() < 0.5 ? 1 : 2;
     }
     // Dice for turn k of a match: identical on both devices.
     function diceFor(seed, k, board) {
@@ -2025,17 +2200,20 @@
        ===================================================================== */
     function startOnlineMatch(m) {
         if (om) omCleanup(om);
+        clearTossTimers();
         const seat = m.p1 === ON.myId ? 1 : 2;
+        const startSeat = firstPlayerFor(m.seed);
         om = {
-            id: m.id, seat, oppId: seat === 1 ? m.p2 : m.p1, oppName: seat === 1 ? m.n2 : m.n1,
+            id: m.id, seat, startSeat, oppId: seat === 1 ? m.p2 : m.p1, oppName: seat === 1 ? m.n2 : m.n1,
             seed: m.seed, board: m.board, tl: m.tl | 0, history: [], applied: 0, over: false, result: null,
             finishFlag: false, finishBy: 0, passStreak: 0, myFinishPending: false,
-            synced: !!m.fresh, lastOppSeen: Date.now(), advT: null, helloT: null, tickT: null, turnEnd: 0,
+            synced: !!m.fresh, tossing: !!m.fresh, lastOppSeen: Date.now(), advT: null, helloT: null, tickT: null, turnEnd: 0,
             nodeVals: {}, lastHelloReply: 0
         };
         subTopic(tM(om.id), 1);
         gameMode = 'online'; boardType = m.board; names = [m.n1, m.n2];
-        currentPlayer = 1; finishRequested = false; selectedOp = null; firstNumIdx = secondNumIdx = null;
+        startingPlayer = startSeat;
+        currentPlayer = startSeat; finishRequested = false; selectedOp = null; firstNumIdx = secondNumIdx = null;
         originalDice = []; activeDice = [];
         isCalculating = false; isAIThinking = false; clearTimeout(calculationTimeout);
         $('game-over-overlay').style.display = 'none';
@@ -2052,11 +2230,20 @@
         om.helloT = setInterval(omHello, HELLO_MS);
         om.tickT = setInterval(omTick, 1000);
         omHello();
-        onlineBeginTurn();
+        if (om.tossing) {
+            runStartingPlayerToss(startSeat, () => {
+                if (!om || om.over) return;
+                om.tossing = false;
+                if (!om.advT) onlineBeginTurn();
+            });
+        } else {
+            onlineBeginTurn();
+        }
         if (ON.role === 'host') hostChanged();
     }
     function omCleanup(prev) {
         clearInterval(prev.helloT); clearInterval(prev.tickT); clearTimeout(prev.advT);
+        clearTossTimers();
         ON.old[prev.id] = prev.history.slice();
         const id = prev.id;
         setTimeout(() => { delete ON.old[id]; unsubTopic(tM(id)); }, LINGER_MS);
@@ -2075,6 +2262,9 @@
     function omPubMS() {
         if (!om) return;
         pub(tM(om.id), { type: 'MS', h: om.history, s: om.s || [0, 0] }, 1);
+    }
+    function omSeatForTurn(k) {
+        return k % 2 === 0 ? om.startSeat : (3 - om.startSeat);
     }
     function omValidEvent(e, i, owned) {
         if (!Number.isInteger(e) || e < 0 || e >= 200) return false;
@@ -2097,7 +2287,7 @@
         return true;
     }
     function omApplyEvent(e) {
-        const player = om.applied % 2 === 0 ? 1 : 2, n = e % 100;
+        const player = omSeatForTurn(om.applied), n = e % 100;
         if (n) {
             const el = $('node-' + n);
             if (el) { el.dataset.owner = player; el.classList.remove('highlight'); el.classList.add(player === 1 ? 'p1' : 'p2'); }
@@ -2113,6 +2303,10 @@
     }
     // Bring the screen up to date with om.history.
     function omSync() {
+        if (om.tossing && om.history.length > 0) {
+            clearTossTimers();
+            om.tossing = false;
+        }
         while (om.applied < om.history.length) omApplyEvent(om.history[om.applied]);
         const s = calculateScores();
         om.s = [s[1], s[2]];
@@ -2136,8 +2330,8 @@
     }
 
     function onlineBeginTurn() {
-        if (!om || om.over) return;
-        const k = om.applied, player = k % 2 === 0 ? 1 : 2, mine = player === om.seat;
+        if (!om || om.over || om.tossing) return;
+        const k = om.applied, player = omSeatForTurn(k), mine = player === om.seat;
         currentPlayer = player;
         originalDice = diceFor(om.seed, k, om.board);
         activeDice = originalDice.slice();
@@ -2241,7 +2435,7 @@
     function omMarkSynced() {
         if (om.synced) return;
         om.synced = true;
-        if (!om.advT && !om.over) om.advT = setTimeout(() => { om.advT = null; onlineBeginTurn(); }, 50);
+        if (!om.advT && !om.over && !om.tossing) om.advT = setTimeout(() => { om.advT = null; onlineBeginTurn(); }, 50);
     }
 
     function omForfeit() {
@@ -2261,6 +2455,7 @@
         if (!om || om.over) return;
         om.over = true; om.overAt = Date.now();
         gameActive = false; isPlayerTurnActive = false;
+        clearTossTimers();
         clearTimeout(om.advT); clearTimeout(calculationTimeout); om.advT = null;
         $('turn-timer').style.display = 'none';
         $('opp-gone').style.display = 'none';
