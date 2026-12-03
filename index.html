@@ -762,6 +762,18 @@
         return 6;
     }
 
+    function setTurnBanner(label, cls, dotColor) {
+        const t = document.getElementById('turn-indicator');
+        t.className = cls;
+        t.textContent = label;
+        if (dotColor) {
+            const dot = document.createElement('span');
+            dot.className = 'turn-color-dot';
+            dot.style.backgroundColor = dotColor;
+            t.appendChild(dot);
+        }
+    }
+
     function selectMode(mode) {
         gameMode = mode;
         showScreen('setup');
@@ -1130,17 +1142,14 @@
     }
 
     function updateTurnUI() {
-        const t = document.getElementById('turn-indicator');
-        const colorDot = t.querySelector('.turn-color-dot');
         const status = document.getElementById('ai-status');
-        
         status.textContent = "";
 
-        t.textContent = names[currentPlayer-1];
-        colorDot.style.backgroundColor = currentPlayer === 1 ? 'var(--p1)' : 'var(--p2)';
-        t.appendChild(colorDot);
-        
-        t.className = currentPlayer === 1 ? 'p1-turn' : 'p2-turn';
+        setTurnBanner(
+            names[currentPlayer - 1],
+            currentPlayer === 1 ? 'p1-turn' : 'p2-turn',
+            currentPlayer === 1 ? 'var(--p1)' : 'var(--p2)'
+        );
         
         // Roll 1-4 for Small, 1-6 for Standard, 1-8 for Large
         const maxDie = maxDieForBoard(boardType);
@@ -2027,6 +2036,7 @@
         subTopic(tM(om.id), 1);
         gameMode = 'online'; boardType = m.board; names = [m.n1, m.n2];
         currentPlayer = 1; finishRequested = false; selectedOp = null; firstNumIdx = secondNumIdx = null;
+        originalDice = []; activeDice = [];
         isCalculating = false; isAIThinking = false; clearTimeout(calculationTimeout);
         $('game-over-overlay').style.display = 'none';
         $('opp-gone').style.display = 'none';
@@ -2133,11 +2143,11 @@
         activeDice = originalDice.slice();
         firstNumIdx = secondNumIdx = null; selectedOp = null; isCalculating = false;
         clearTimeout(calculationTimeout);
-        const t = $('turn-indicator'), dot = t.querySelector('.turn-color-dot');
-        t.textContent = mine ? 'Your Turn' : `${names[player - 1]}'s Turn`;
-        dot.style.backgroundColor = player === 1 ? 'var(--p1)' : 'var(--p2)';
-        t.appendChild(dot);
-        t.className = player === 1 ? 'p1-turn' : 'p2-turn';
+        setTurnBanner(
+            mine ? 'Your Turn' : `${names[player - 1]}'s Turn`,
+            player === 1 ? 'p1-turn' : 'p2-turn',
+            player === 1 ? 'var(--p1)' : 'var(--p2)'
+        );
         isPlayerTurnActive = mine && om.synced && gameActive;
         om.turnEnd = om.tl > 0 ? Date.now() + om.tl * 1000 : 0;
         let msg = '';
@@ -2258,7 +2268,7 @@
         const s = calculateScores();
         activeDice = [];
         renderNumbers();
-        const ti = $('turn-indicator'); ti.textContent = 'Game Over'; ti.className = 'over-turn';
+        setTurnBanner('Game Over', 'over-turn', null);
         $('ai-status').textContent = '';
         let winner;
         if (reason === 'void') winner = -1;
