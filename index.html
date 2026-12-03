@@ -1,10 +1,14 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
 <!-- © Ute Poelman. All rights reserved. Terms of use: https://nugget-maths.co.nz/#terms -->
+<head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Constellation - Strategy Game</title>
+    <!-- MQTT over WebSockets client (online rooms) -->
+    <script src="https://unpkg.com/mqtt@5.3.4/dist/mqtt.min.js"></script>
+    <!-- Confetti for the tournament podium -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
     <style>
         :root { 
             --p1: #ff9e3d;      /* Warm star/orange */
@@ -47,7 +51,7 @@
             pointer-events: none;
         }
         
-        #mode-modal, #setup-modal, #rules-modal { 
+        #mode-modal, #setup-modal, #rules-modal, #online-modal, #host-modal, #join-modal, #lb-modal { 
             position: fixed; 
             inset: 0; 
             background: rgba(15, 23, 42, 0.95); 
@@ -64,14 +68,16 @@
             padding: 40px; 
             border-radius: 20px; 
             box-shadow: 0 0 40px rgba(0, 0, 0, 0.5); 
-            width: 320px;
+            box-sizing: border-box;
+            width: 440px;
+            max-width: 94vw;
             border: 1px solid rgba(255, 255, 255, 0.1);
-            max-height: 80vh;
+            max-height: 85vh;
             overflow-y: auto;
         }
         
         #rules-modal .modal-content {
-            width: 500px;
+            width: 580px;
             text-align: left;
         }
 
@@ -81,7 +87,7 @@
             top: 50%;
             left: 50%;
             transform: translate(-50%, -50%);
-            background: rgba(30, 41, 59, 0.7); /* More transparent */
+            background: rgba(30, 41, 59, 0.7);
             border: 2px solid var(--accent);
             padding: 25px;
             border-radius: 15px;
@@ -90,7 +96,7 @@
             display: none;
             box-shadow: 0 0 30px rgba(192, 132, 252, 0.3);
             pointer-events: auto;
-            backdrop-filter: blur(4px); /* Adds a subtle nebula-like blur */
+            backdrop-filter: blur(4px);
         }
         
         .rules-content {
@@ -164,8 +170,8 @@
         
         #game-container { 
             position: relative; 
-            width: 600px; 
-            height: 600px; 
+            width: min(600px, calc(100vw - 80px)); 
+            height: min(600px, calc(100vw - 80px)); 
         }
         
         svg { width: 100%; height: 100%; }
@@ -286,9 +292,9 @@
         
         .ai-status { font-style: italic; color: var(--p2); text-align: center; margin-top: 10px; min-height: 24px; font-size: 1.1rem; }
         
-        .ai-difficulty { display: flex; gap: 10px; justify-content: center; margin: 15px 0; }
-        .difficulty-btn { padding: 8px 16px; border-radius: 8px; border: 1px solid #475569; background: #334155; color: var(--text-light); cursor: pointer; }
-        .difficulty-btn.active { background: var(--accent); color: #1e293b; border-color: var(--accent); }
+        .option-group { display: flex; gap: 8px; justify-content: center; margin: 10px 0 15px 0; }
+        .option-btn { padding: 10px 10px; border-radius: 8px; border: 1px solid #475569; background: #334155; color: var(--text-light); cursor: pointer; font-weight: 600; flex: 1; transition: all 0.2s ease; font-size: 0.92rem; }
+        .option-btn.active { background: var(--accent); color: #1e293b; border-color: var(--accent); }
 
         line { stroke: #475569; stroke-width: 3; opacity: 0.7; }
         
@@ -333,6 +339,124 @@
             background: linear-gradient(135deg, var(--accent), #8b5cf6);
             color: #1e293b;
         }
+
+        /* =====================================================================
+           ONLINE ROOMS / TOURNAMENT
+           ===================================================================== */
+        .muted { color: var(--text-muted); }
+        .small { font-size: 0.85rem; }
+        .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+        .link-btn { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 0.9rem; text-decoration: underline; margin-top: 14px; display: inline-block; }
+
+        .control-btn.alt { background: #334155; color: var(--text-light); border: 1px solid #475569; }
+        .control-btn.alt:hover { box-shadow: 0 5px 15px rgba(0,0,0,0.3); }
+        .control-btn.danger { background: #dc2626; color: #fff; }
+        .control-btn.go { background: linear-gradient(135deg, #34d399, #10b981); color: #064e3b; }
+        .control-btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; box-shadow: none; }
+
+        .option-group.wrap { flex-wrap: wrap; }
+        .field-label { color: var(--text-muted); margin: 14px 0 4px; font-size: 0.95rem; text-align: center; }
+        .field-hint { color: var(--text-muted); font-size: 0.8rem; margin: 2px 0 0; }
+        .check-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 14px 0 4px; cursor: pointer; color: var(--text-light); }
+        input[type="checkbox"] { width: auto; margin: 0; transform: scale(1.3); }
+        .form-err { color: #f87171; min-height: 1.3em; font-size: 0.9rem; margin: 6px 0 0; }
+        .invite-note { background: rgba(192,132,252,0.12); border: 1px solid rgba(192,132,252,0.35); color: #e9d5ff; border-radius: 10px; padding: 10px 12px; font-size: 0.9rem; margin: 12px 0 4px; }
+        #join-code { letter-spacing: 0.4em; font-size: 1.6rem; font-weight: 700; font-family: ui-monospace, Consolas, monospace; }
+        #join-code[readonly] { opacity: 0.7; }
+
+        #net-pill { position: fixed; top: 10px; right: 10px; background: #b45309; color: #fff; padding: 6px 14px; border-radius: 20px; font-size: 0.85rem; z-index: 2500; display: none; box-shadow: 0 4px 12px rgba(0,0,0,0.4); }
+
+        .room-title { color: var(--accent); font-size: 2.2rem; margin: 0 0 14px; text-align: center; text-shadow: 0 0 10px rgba(192,132,252,0.5); }
+        #room-view, #final-view { width: 100%; max-width: 1100px; }
+        .card h3 { margin: 0 0 12px; font-size: 1.1rem; color: var(--text-light); }
+        .rv-top { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; }
+        .room-code { font-size: 3rem; font-weight: 800; letter-spacing: 0.2em; font-family: ui-monospace, Consolas, monospace; color: #fff; line-height: 1.05; }
+        .rv-share { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+        .rv-share .mono { word-break: break-all; color: var(--text-muted); font-size: 0.78rem; flex-basis: 100%; }
+        .over-turn { background: rgba(30, 41, 59, 0.9); color: var(--accent); border: 3px solid var(--accent); }
+        .rv-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+        .control-btn.sm { padding: 7px 12px; font-size: 0.82rem; }
+        .badge { display: inline-block; padding: 6px 14px; border-radius: 20px; font-weight: 700; font-size: 0.85rem; letter-spacing: 0.5px; text-transform: uppercase; border: 1px solid; }
+        .badge.lobby { color: #fbbf24; border-color: #fbbf24; background: rgba(251,191,36,0.1); }
+        .badge.running { color: #34d399; border-color: #34d399; background: rgba(52,211,153,0.1); }
+        .badge.ending { color: #fb923c; border-color: #fb923c; background: rgba(251,146,60,0.1); }
+        .badge.finished { color: var(--accent); border-color: var(--accent); background: rgba(192,132,252,0.1); }
+
+        .banner { padding: 14px 18px; border-radius: 12px; margin: 14px 0; border: 1px solid; text-align: center; line-height: 1.5; }
+        .banner.info { background: rgba(108,142,255,0.12); border-color: rgba(108,142,255,0.4); color: #dbe4ff; }
+        .banner.ok { background: rgba(52,211,153,0.12); border-color: rgba(52,211,153,0.4); color: #d1fae5; }
+        .banner.warn { background: rgba(251,191,36,0.12); border-color: rgba(251,191,36,0.4); color: #fef3c7; }
+        .banner.err { background: rgba(248,113,113,0.12); border-color: rgba(248,113,113,0.4); color: #fee2e2; }
+        .banner .control-btn { margin: 8px 4px 0; }
+        .spin { display: inline-block; animation: spin 1s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .rv-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; align-items: start; }
+        .lb { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+        .lb th { text-align: left; color: var(--text-muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px; padding: 4px 6px 8px; }
+        .lb th.num, .lb td.num { text-align: right; }
+        .lb td { padding: 8px 6px; border-top: 1px solid rgba(255,255,255,0.06); }
+        .lb td.rank { width: 2.4em; font-weight: 700; color: var(--text-muted); white-space: nowrap; }
+        .lb td.primary { font-weight: 800; color: #fff; }
+        .lb td.secondary { color: var(--text-muted); }
+        .lb tr.me td { background: rgba(192,132,252,0.16); }
+        .lb tr.me td:first-child { border-radius: 8px 0 0 8px; }
+        .lb tr.me td:last-child { border-radius: 0 8px 8px 0; }
+        .lb .pname { font-weight: 600; }
+        .lb .pstate { display: block; font-size: 0.72rem; color: var(--text-muted); text-transform: capitalize; }
+        .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+        .dot.playing { background: #34d399; } .dot.waiting { background: #fbbf24; }
+        .dot.idle { background: #64748b; } .dot.offline { background: #ef4444; }
+        .x-btn { background: none; border: none; color: #94a3b8; cursor: pointer; font-size: 0.9rem; padding: 2px 6px; border-radius: 6px; }
+        .x-btn:hover { color: #fff; background: #dc2626; }
+        .empty { color: var(--text-muted); font-style: italic; padding: 8px 0; }
+        .live-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 0; border-top: 1px solid rgba(255,255,255,0.06); font-size: 0.95rem; }
+        .live-row:first-child { border-top: none; }
+        .live-row .c1 { color: var(--p1); font-weight: 700; } .live-row .c2 { color: var(--p2); font-weight: 700; }
+        .live-row .sc { font-weight: 800; white-space: nowrap; }
+        .live-row .mv { color: var(--text-muted); font-size: 0.75rem; }
+        .rv-stats { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.08); color: var(--text-muted); font-size: 0.85rem; }
+        .rv-stats b { color: var(--text-light); }
+
+        #opp-gone { display: none; background: rgba(251,191,36,0.12); border: 1px solid rgba(251,191,36,0.45); color: #fef3c7; border-radius: 12px; padding: 12px; text-align: center; font-size: 0.9rem; }
+        #opp-gone button { margin-top: 8px; }
+        .turn-timer { text-align: center; font-weight: 800; font-size: 1.25rem; color: var(--text-muted); display: none; }
+        .turn-timer.low { color: #f87171; animation: node-pulse 0.8s ease-in-out infinite; }
+        #go-sub { color: var(--text-light); margin: 0 0 15px; font-size: 1.05rem; line-height: 1.5; }
+
+        /* Final results */
+        .podium { display: flex; justify-content: center; align-items: flex-end; gap: 14px; min-height: 280px; margin: 10px 0 24px; flex-wrap: wrap; }
+        .pod { width: 190px; max-width: 30vw; min-width: 120px; text-align: center; transition: opacity 0.7s ease, transform 0.7s ease; }
+        .pod.hidden { opacity: 0; transform: translateY(50px); }
+        .pod-names { font-weight: 800; font-size: 1.15rem; margin-bottom: 8px; word-break: break-word; }
+        .pod-names div { margin: 2px 0; }
+        .pod-bar { border-radius: 14px 14px 0 0; padding: 14px 8px 18px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #1e293b; font-weight: 800; box-shadow: 0 0 30px rgba(0,0,0,0.35); }
+        .pod-1 .pod-bar { height: 210px; background: linear-gradient(180deg, #fde68a, #f59e0b); }
+        .pod-2 .pod-bar { height: 160px; background: linear-gradient(180deg, #f1f5f9, #94a3b8); }
+        .pod-3 .pod-bar { height: 125px; background: linear-gradient(180deg, #fdba74, #c2410c); }
+        .pod-medal { font-size: 2.4rem; line-height: 1; }
+        .pod-place { font-size: 1.5rem; }
+        .pod-pts { font-size: 1rem; }
+        .pod-sub { font-size: 0.78rem; font-weight: 600; opacity: 0.8; }
+        #fv-table-card { transition: opacity 0.8s ease; }
+        #fv-table-card.fade-hidden { opacity: 0; }
+        .final-actions { display: flex; gap: 10px; justify-content: center; margin: 20px 0; flex-wrap: wrap; }
+
+        @media (max-width: 1000px) {
+            #game-layout { flex-direction: column; align-items: center; gap: 18px; }
+            #game-header { flex-direction: column; gap: 12px; }
+            #game-title { font-size: 2rem; }
+            #game-controls { flex-wrap: wrap; justify-content: center; }
+            .rv-grid { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 520px) {
+            body { padding: 10px; }
+            .modal-content { padding: 24px; }
+            #game-wrapper { padding: 10px; }
+            .room-code { font-size: 2.2rem; }
+            .room-title { font-size: 1.7rem; }
+            .side-panel { width: 100%; }
+        }
     </style>
 </head>
 <body>
@@ -342,8 +466,9 @@
             <h1 style="color: var(--accent);">CONSTELLATION</h1>
             <p style="color: var(--text-muted);">Choose Game Mode</p>
             <div class="mode-buttons">
-                <button class="mode-btn" onclick="selectMode('human')">🎮 Player vs Player</button>
+                <button class="mode-btn" onclick="selectMode('human')">🎮 Player vs Player <span style="display:block; font-size:0.82rem; font-weight:normal; opacity:0.85;">(Pass &amp; play on shared device)</span></button>
                 <button class="mode-btn" onclick="selectMode('ai')">🤖 Player vs Computer</button>
+                <button class="mode-btn" style="background: linear-gradient(135deg, #34d399, #10b981);" onclick="openOnline()">🌐 Online Room (2+ devices)</button>
             </div>
         </div>
     </div>
@@ -351,18 +476,27 @@
     <div id="setup-modal" style="display:none">
         <div class="modal-content">
             <h1 style="color: var(--accent);">CONSTELLATION</h1>
-            <p id="setup-instruction">Enter Names</p>
+            <p id="setup-instruction">Game Setup</p>
             <input type="text" id="p1-name-in" placeholder="Your Name">
             <div id="p2-input-container"></div>
+            
+            <p style="color: var(--text-muted); margin-top: 15px; margin-bottom: 5px;">Board Size</p>
+            <div class="option-group">
+                <button class="option-btn active" onclick="selectBoardType('short', this)">Small (12)</button>
+                <button class="option-btn" onclick="selectBoardType('standard', this)">Standard (30)</button>
+                <button class="option-btn" onclick="selectBoardType('large', this)">Large (48)</button>
+            </div>
+
             <div id="ai-difficulty-section" style="display:none;">
-                <p style="color: var(--text-muted); margin-top: 15px;">AI Difficulty</p>
-                <div class="ai-difficulty">
-                    <button class="difficulty-btn" onclick="selectDifficulty('easy', this)">Easy</button>
-                    <button class="difficulty-btn active" onclick="selectDifficulty('medium', this)">Medium</button>
-                    <button class="difficulty-btn" onclick="selectDifficulty('hard', this)">Hard</button>
+                <p style="color: var(--text-muted); margin-top: 10px; margin-bottom: 5px;">AI Difficulty</p>
+                <div class="option-group">
+                    <button class="option-btn difficulty-btn" onclick="selectDifficulty('easy', this)">Easy</button>
+                    <button class="option-btn difficulty-btn active" onclick="selectDifficulty('medium', this)">Medium</button>
+                    <button class="option-btn difficulty-btn" onclick="selectDifficulty('hard', this)">Hard</button>
                 </div>
             </div>
-            <button class="action-btn" style="background:linear-gradient(135deg, var(--accent), #8b5cf6); color:#1e293b; font-weight:800;" onclick="startGame()">Start Game</button>
+            <button class="action-btn" style="background:linear-gradient(135deg, var(--accent), #8b5cf6); color:#1e293b; font-weight:800; margin-top: 15px;" onclick="startGame()">Start Game</button>
+            <button class="link-btn" onclick="showScreen('mode')">← Back</button>
         </div>
     </div>
 
@@ -375,8 +509,8 @@
                 
                 <h3>Gameplay</h3>
                 <ul>
-                    <li>Each turn, you get 3 random dice numbers (1-6)</li>
-                    <li>Combine two numbers with an operation (+, -, ×, ÷)</li>
+                    <li>Each turn, you get 3 random dice numbers (<strong>Small:</strong> 1–4 | <strong>Standard:</strong> 1–6 | <strong>Large:</strong> 1–8)</li>
+                    <li>Combine two numbers with an operation (+, −, ×, ÷)</li>
                     <li>Then combine the result with the third number using another operation</li>
                     <li>The final result must be an integer</li>
                     <li>Click any unclaimed node with that number to claim it for your color</li>
@@ -394,6 +528,15 @@
                 <h3>Winning</h3>
                 <p>The game ends when all nodes are claimed, or when a player requests finish and the opponent completes their turn. Highest score wins!</p>
                 
+                <h3>Online Rooms &amp; Tournaments</h3>
+                <ul>
+                    <li>The host creates a room and shares the 4-digit code or invite link. Everyone joins with their name.</li>
+                    <li>Once the host starts the tournament, players who are ready are paired up automatically. When your game ends, tap <strong>Ready for next game</strong> to be matched with a new opponent.</li>
+                    <li>A win earns 3 points, a draw 1 point and a loss 0 (the host may choose to rank by total constellation score instead; the other value breaks ties).</li>
+                    <li>If a turn timer is on, your turn is passed automatically when time runs out. A game also ends if both players pass three times in a row.</li>
+                    <li>When the host ends the tournament, games in progress are finished but no new games begin. Then the final ranking is shown, with a celebration for the top three!</li>
+                </ul>
+
                 <h3>Game Terms of Use</h3>
                 <ol>
                     <li><strong>Ownership and Copyright:</strong> This game, including all code, assets, artwork, and sound, is the intellectual property of Ute Poelman. All rights are reserved.</li>
@@ -413,11 +556,88 @@
         </div>
     </div>
 
+    <!-- ===================== ONLINE: entry / host / join / leaderboard ===================== -->
+    <div id="online-modal" style="display:none">
+        <div class="modal-content">
+            <h1 style="color: var(--accent);">CONSTELLATION</h1>
+            <p style="color: var(--text-muted);">Online Room</p>
+            <div class="mode-buttons">
+                <button class="mode-btn" onclick="openHostSetup()">🏠 Host a Room</button>
+                <button class="mode-btn" onclick="openJoin()">🔗 Join a Room</button>
+                <button class="mode-btn" id="resume-btn" style="display:none; background: linear-gradient(135deg, #34d399, #10b981);" onclick="hostResume()">↩ Resume room</button>
+            </div>
+            <button class="link-btn" onclick="showScreen('mode')">← Back</button>
+        </div>
+    </div>
+
+    <div id="host-modal" style="display:none">
+        <div class="modal-content">
+            <h1 style="color: var(--accent);">HOST A ROOM</h1>
+            <p class="muted" style="margin-top:0;">Players join with a code or link and are matched up automatically.</p>
+            <input type="text" id="host-name-in" placeholder="Your Name" maxlength="14">
+
+            <div class="field-label">Board Size</div>
+            <div class="option-group" data-key="board">
+                <button class="option-btn active" data-val="short" onclick="pickOpt(this)">Small (12)</button>
+                <button class="option-btn" data-val="standard" onclick="pickOpt(this)">Standard (30)</button>
+                <button class="option-btn" data-val="large" onclick="pickOpt(this)">Large (48)</button>
+            </div>
+            <p class="field-hint">Small games are quicker – best for a whole class.</p>
+
+            <div class="field-label">Turn Timer</div>
+            <div class="option-group wrap" data-key="tl">
+                <button class="option-btn" data-val="0" onclick="pickOpt(this)">Off</button>
+                <button class="option-btn" data-val="30" onclick="pickOpt(this)">30s</button>
+                <button class="option-btn active" data-val="60" onclick="pickOpt(this)">60s</button>
+                <button class="option-btn" data-val="90" onclick="pickOpt(this)">90s</button>
+            </div>
+            <p class="field-hint">When time runs out the turn is passed automatically.</p>
+
+            <div class="field-label">Leaderboard Ranking</div>
+            <div class="option-group" data-key="rb">
+                <button class="option-btn active" data-val="points" onclick="pickOpt(this)">Match Points</button>
+                <button class="option-btn" data-val="score" onclick="pickOpt(this)">Total Score</button>
+            </div>
+            <p class="field-hint">Match points: win 3 · draw 1 · loss 0. Total score: sum of all constellation scores. The other one breaks ties.</p>
+
+            <label class="check-row"><input type="checkbox" id="host-plays" checked> I want to play too</label>
+            <p class="field-hint">Untick this to just run the room (e.g. teacher on a projector).</p>
+
+            <button class="action-btn" style="background:linear-gradient(135deg, var(--accent), #8b5cf6); color:#1e293b; font-weight:800; margin-top: 18px;" onclick="hostCreateRoom()">Create Room</button>
+            <button class="link-btn" onclick="showScreen('online')">← Back</button>
+        </div>
+    </div>
+
+    <div id="join-modal" style="display:none">
+        <div class="modal-content">
+            <h1 style="color: var(--accent);">JOIN A ROOM</h1>
+            <div id="join-invite-note" class="invite-note" style="display:none;">🔗 You've been invited to a game. Just type your name to join!</div>
+            <p class="field-label" style="margin-bottom:0;">4-Digit Room Code</p>
+            <input type="text" id="join-code" placeholder="1234" maxlength="4" inputmode="numeric" autocomplete="off">
+            <input type="text" id="join-name" placeholder="Your Name" maxlength="14" autocomplete="off">
+            <p class="form-err" id="join-err"></p>
+            <button class="action-btn" style="background:linear-gradient(135deg, var(--accent), #8b5cf6); color:#1e293b; font-weight:800;" onclick="joinSubmit()">Join</button>
+            <button class="link-btn" id="join-back" onclick="showScreen('online')">← Back</button>
+        </div>
+    </div>
+
+    <div id="lb-modal" style="display:none">
+        <div class="modal-content" style="width: 560px; text-align:left;">
+            <h1 style="color: var(--accent); text-align:center; margin-top:0;">🏆 Leaderboard</h1>
+            <div id="lb-body"></div>
+            <button class="action-btn" style="background:linear-gradient(135deg, var(--accent), #8b5cf6); color:#1e293b; font-weight:800; margin-top:16px;" onclick="closeLb()">Close</button>
+        </div>
+    </div>
+
+    <div id="net-pill">⚠ Reconnecting…</div>
+
     <div id="game-header" style="display:none;">
         <h1 id="game-title">CONSTELLATION</h1>
         <div id="game-controls">
             <button class="control-btn" onclick="showRules()">📖 How to Play</button>
-            <button class="control-btn new-game-btn" onclick="newGame()">🔄 New Game</button>
+            <button class="control-btn" id="hdr-lb" style="display:none;" onclick="openLb()">🏆 Leaderboard</button>
+            <button class="control-btn new-game-btn" id="hdr-new" onclick="newGame()">🔄 New Game</button>
+            <button class="control-btn alt" id="hdr-forfeit" style="display:none;" onclick="omForfeit()">🏳 Forfeit</button>
         </div>
     </div>
 
@@ -427,17 +647,19 @@
                 <span class="turn-color-dot" style="background-color: var(--p1);"></span>
                 Player 1
             </div>
+            <div id="turn-timer" class="turn-timer"></div>
             <div id="ai-status" class="ai-status"></div>
+            <div id="opp-gone"><b id="opp-gone-name"></b> seems to have disconnected.<br><button class="control-btn sm" onclick="omClaimWin()">Claim the win</button></div>
             <div class="card">
                 <div id="score-summary" style="text-align:center; font-weight:bold; font-size:1.2rem;">Score: 0 - 0</div>
             </div>
             <div class="card">
                 <div class="dice-row" id="num-container"></div>
                 <div class="op-row">
-                    <button class="op-btn" onclick="handleOpClick('+', this)">+</button>
-                    <button class="op-btn" onclick="handleOpClick('-', this)">−</button>
-                    <button class="op-btn" onclick="handleOpClick('*', this)">×</button>
-                    <button class="op-btn" onclick="handleOpClick('/', this)">÷</button>
+                    <button class="op-btn" data-op="+" onclick="handleOpClick('+', this)">+</button>
+                    <button class="op-btn" data-op="-" onclick="handleOpClick('-', this)">−</button>
+                    <button class="op-btn" data-op="*" onclick="handleOpClick('*', this)">×</button>
+                    <button class="op-btn" data-op="/" onclick="handleOpClick('/', this)">÷</button>
                 </div>
                 <button class="action-btn btn-clear" onclick="resetTurn()">Reset Turn</button>
             </div>
@@ -447,13 +669,67 @@
         <div id="game-wrapper">
             <div id="game-over-overlay">
                 <h2 id="winner-text" style="margin-bottom: 15px; font-size: 2rem; text-shadow: 0 0 10px rgba(0,0,0,0.5);">Final Result</h2>
-                <button class="action-btn" style="background:linear-gradient(135deg, var(--accent), #8b5cf6); color:#1e293b; font-weight:800; width: auto; padding: 10px 30px;" onclick="location.reload()">Play Again</button>
+                <p id="go-sub"></p>
+                <button id="go-btn" class="action-btn" style="background:linear-gradient(135deg, var(--accent), #8b5cf6); color:#1e293b; font-weight:800; width: auto; padding: 10px 30px;" onclick="location.reload()">Play Again</button>
             </div>
             <div id="game-container">
                 <svg id="board-svg" viewBox="0 0 600 600"></svg>
             </div>
         </div>
     </div>
+
+    <!-- ===================== ONLINE: room (lobby / dashboard) ===================== -->
+    <section id="room-view" style="display:none;">
+        <h1 class="room-title">CONSTELLATION</h1>
+        <div class="card rv-top">
+            <div>
+                <div class="muted small" style="font-weight:700; letter-spacing:1px;">ROOM CODE</div>
+                <div class="room-code" id="rv-code">----</div>
+                <div class="rv-share" id="rv-share">
+                    <button class="control-btn sm" id="rv-copy-code" onclick="copyCode()">📋 Copy Code</button>
+                    <button class="control-btn sm" id="rv-copy-link" onclick="copyLink()">🔗 Copy Invite Link</button>
+                    <span class="mono" id="rv-link"></span>
+                </div>
+            </div>
+            <div style="text-align:right;">
+                <div style="margin-bottom:10px;"><span class="badge lobby" id="rv-badge">Lobby</span></div>
+                <div class="rv-actions">
+                    <button class="control-btn sm go" id="rv-start" onclick="hostStart()">▶ Start Tournament</button>
+                    <button class="control-btn sm danger" id="rv-end" onclick="hostEnd()">🏁 End Tournament</button>
+                    <button class="control-btn sm danger" id="rv-force" onclick="hostForceFinish()">⏹ Finish Now</button>
+                    <button class="control-btn sm alt" id="rv-fs" onclick="toggleFs()">⛶ Fullscreen</button>
+                    <button class="control-btn sm alt" id="rv-rules" onclick="showRules()">📖 Rules</button>
+                    <button class="control-btn sm alt" id="rv-leave" onclick="leaveRoom()">Leave</button>
+                </div>
+            </div>
+        </div>
+        <div id="rv-banner"></div>
+        <div class="rv-grid">
+            <div class="card">
+                <h3>🏆 Leaderboard</h3>
+                <div id="rv-board"></div>
+            </div>
+            <div class="card">
+                <h3>🎮 Games in Progress</h3>
+                <div id="rv-live"></div>
+                <div class="rv-stats" id="rv-stats"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ===================== ONLINE: final results ===================== -->
+    <section id="final-view" style="display:none;">
+        <h1 class="room-title">🏆 Tournament Results</h1>
+        <div id="fv-me"></div>
+        <div class="podium" id="fv-podium"></div>
+        <div class="card fade-hidden" id="fv-table-card">
+            <h3>Final Ranking</h3>
+            <div id="fv-board"></div>
+        </div>
+        <div class="final-actions">
+            <button class="control-btn" onclick="leaveRoom(true)">🏠 Back to Start</button>
+        </div>
+    </section>
 
 <script>
     const svg = document.getElementById('board-svg');
@@ -467,6 +743,7 @@
     let originalDice = [];
     let adjacency = {};
     let gameMode = 'human'; 
+    let boardType = 'short'; // 'short' (12 spaces, 1-4), 'standard' (30 spaces, 1-6), 'large' (48 spaces, 1-8)
     let aiDifficulty = 'medium'; 
     let isAIThinking = false;
     let gameActive = false;
@@ -479,17 +756,29 @@
     let aiSecondNumIdx = null;
     let aiSelectedOp = null;
 
+    function maxDieForBoard(board) {
+        if (board === 'short') return 4;
+        if (board === 'large') return 8;
+        return 6;
+    }
+
     function selectMode(mode) {
         gameMode = mode;
-        document.getElementById('mode-modal').style.display = 'none';
-        document.getElementById('setup-modal').style.display = 'flex';
+        showScreen('setup');
         const p2Container = document.getElementById('p2-input-container');
         if (mode === 'ai') {
             document.getElementById('ai-difficulty-section').style.display = 'block';
             p2Container.innerHTML = '';
         } else {
+            document.getElementById('ai-difficulty-section').style.display = 'none';
             p2Container.innerHTML = '<input type="text" id="p2-name-in" placeholder="Player 2">';
         }
+    }
+
+    function selectBoardType(type, btn) {
+        boardType = type;
+        btn.parentElement.querySelectorAll('.option-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
     }
 
     function selectDifficulty(level, btn) {
@@ -510,15 +799,17 @@
 
     function startGame() {
         const n1 = document.getElementById('p1-name-in').value.trim();
-        if(n1) names[0] = n1;
+        names[0] = n1 || "Player 1";
         if (gameMode === 'human') {
             const n2 = document.getElementById('p2-name-in').value.trim();
-            if(n2) names[1] = n2;
+            names[1] = n2 || "Player 2";
+        } else {
+            names[1] = "Computer";
         }
         document.getElementById('setup-modal').style.display = 'none';
         document.getElementById('game-header').style.display = 'flex';
         document.getElementById('game-layout').style.display = 'flex';
-        
+
         gameActive = true; 
         
         initGame();
@@ -537,7 +828,6 @@
         if (possibleMoves.length === 0) {
             status.textContent = "🤷 No possible moves";
             isAIThinking = false;
-            // Delay added so player can see why turn is passing
             setTimeout(() => {
                 status.textContent = ""; 
                 isPlayerTurnActive = true;
@@ -786,6 +1076,7 @@
     }
 
     function claimNode(id, val) {
+        if (gameMode === 'online') { onlineClaim(id, val); return; }
         if (!gameActive) return;
         if (activeDice.length !== 1 || activeDice[0] !== val) return;
         const el = document.getElementById(`node-${id}`);
@@ -824,6 +1115,7 @@
     }
 
     function passTurn() { 
+        if (gameMode === 'online') { onlinePass(); return; }
         if (!gameActive || !isPlayerTurnActive) return;
         isPlayerTurnActive = false;
         isAIThinking = false; 
@@ -849,7 +1141,10 @@
         t.appendChild(colorDot);
         
         t.className = currentPlayer === 1 ? 'p1-turn' : 'p2-turn';
-        originalDice = [1, 2, 3].map(() => Math.floor(Math.random() * 6) + 1);
+        
+        // Roll 1-4 for Small, 1-6 for Standard, 1-8 for Large
+        const maxDie = maxDieForBoard(boardType);
+        originalDice = [1, 2, 3].map(() => Math.floor(Math.random() * maxDie) + 1);
         
         activeDice = [...originalDice]; 
         firstNumIdx = null; 
@@ -902,8 +1197,7 @@
         }).join('');
         
         document.querySelectorAll('.op-btn').forEach(b => {
-            const opChar = b.textContent;
-            const mappedOp = (opChar === '+' ? '+' : (opChar === '−' ? '-' : (opChar === '×' ? '*' : '/')));
+            const mappedOp = b.dataset.op;
             const isSelected = (selectedOp === mappedOp) || (isAIThinking && aiSelectedOp === mappedOp);
             
             if (isSelected) {
@@ -916,12 +1210,95 @@
         });
     }
 
-    function initGame() {
+    // Build a hexagram board where each edge of the 6 outer star points and inner hexagon
+    // has `edgeSegments` subdivisions (1 -> 12 nodes, 2 -> 30 nodes, 3 -> 48 nodes).
+    function buildHexagramBoard(edgeSegments) {
+        const cx = 300, cy = 310;
+        const rInner = 150, rOuter = 260;
+        const innerVerts = [];
+        const outerVerts = [];
+        for (let k = 0; k < 6; k++) {
+            const aInner = (-60 + k * 60) * Math.PI / 180;
+            const aOuter = (-90 + k * 60) * Math.PI / 180;
+            innerVerts.push({ x: Math.round(cx + rInner * Math.cos(aInner)), y: Math.round(cy + rInner * Math.sin(aInner)) });
+            outerVerts.push({ x: Math.round(cx + rOuter * Math.cos(aOuter)), y: Math.round(cy + rOuter * Math.sin(aOuter)) });
+        }
+
+        const layout = [];
+        const conns = [];
+        const coordMap = new Map();
+        const edgeSet = new Set();
+
+        function getOrCreateNode(x, y) {
+            const key = `${x},${y}`;
+            if (coordMap.has(key)) return coordMap.get(key);
+            const id = layout.length + 1;
+            layout.push({ id, x, y });
+            coordMap.set(key, id);
+            return id;
+        }
+
+        function addSegment(p1, p2) {
+            let prevId = null;
+            for (let s = 0; s <= edgeSegments; s++) {
+                const t = s / edgeSegments;
+                const x = Math.round(p1.x + (p2.x - p1.x) * t);
+                const y = Math.round(p1.y + (p2.y - p1.y) * t);
+                const id = getOrCreateNode(x, y);
+                if (prevId !== null && prevId !== id) {
+                    const ek = prevId < id ? `${prevId}-${id}` : `${id}-${prevId}`;
+                    if (!edgeSet.has(ek)) {
+                        edgeSet.add(ek);
+                        conns.push([prevId, id]);
+                    }
+                }
+                prevId = id;
+            }
+        }
+
+        for (let k = 0; k < 6; k++) {
+            const prevInner = innerVerts[(k + 5) % 6];
+            const currInner = innerVerts[k];
+            // Two outer star edges meeting at outerVerts[k]
+            addSegment(prevInner, outerVerts[k]);
+            addSegment(outerVerts[k], currInner);
+            // Inner hexagon edge
+            addSegment(prevInner, currInner);
+        }
+
+        return { layout, conns, nodeCount: layout.length };
+    }
+
+    function initGame(seed) {
         svg.innerHTML = '';
         adjacency = {};
-        const layout = [{id:1,x:300,y:50},{id:2,x:337,y:115},{id:3,x:375,y:180},{id:26,x:450,y:180},{id:27,x:525,y:180},{id:28,x:487,y:245},{id:5,x:450,y:310},{id:6,x:487,y:375},{id:7,x:525,y:440},{id:8,x:450,y:440},{id:9,x:375,y:440},{id:30,x:337,y:505},{id:19,x:300,y:570},{id:20,x:263,y:505},{id:11,x:225,y:440},{id:12,x:150,y:440},{id:13,x:75,y:440},{id:14,x:112,y:375},{id:15,x:150,y:310},{id:22,x:112,y:245},{id:23,x:75,y:180},{id:24,x:150,y:180},{id:17,x:225,y:180},{id:18,x:263,y:115},{id:25,x:300,y:180},{id:4,x:412,y:245},{id:29,x:412,y:375},{id:10,x:300,y:440},{id:21,x:188,y:375},{id:16,x:188,y:245}];
-        const nums = Array.from({length: 30}, (_, i) => i + 1).sort(() => Math.random() - 0.5);
-        const conns = [[1,18],[18,17],[17,25],[25,3],[3,2],[2,1],[17,24],[24,23],[23,22],[22,15],[15,16],[16,17],[3,26],[26,27],[27,28],[28,5],[5,4],[4,3],[15,14],[14,13],[13,12],[12,11],[11,21],[21,15],[5,29],[29,9],[9,8],[8,7],[7,6],[6,5],[11,20],[20,19],[19,30],[30,9],[9,10],[10,11]];
+        
+        let layout, conns, nodeCount, nodeRadius, fontSize;
+
+        if (boardType === 'short') {
+            ({ layout, conns, nodeCount } = buildHexagramBoard(1));
+            nodeRadius = 24;
+            fontSize = 16;
+        } else if (boardType === 'large') {
+            ({ layout, conns, nodeCount } = buildHexagramBoard(3));
+            nodeRadius = 16;
+            fontSize = 12;
+        } else {
+            // Standard 30-node board
+            nodeCount = 30;
+            nodeRadius = 22;
+            fontSize = 15;
+            layout = [{id:1,x:300,y:50},{id:2,x:337,y:115},{id:3,x:375,y:180},{id:26,x:450,y:180},{id:27,x:525,y:180},{id:28,x:487,y:245},{id:5,x:450,y:310},{id:6,x:487,y:375},{id:7,x:525,y:440},{id:8,x:450,y:440},{id:9,x:375,y:440},{id:30,x:337,y:505},{id:19,x:300,y:570},{id:20,x:263,y:505},{id:11,x:225,y:440},{id:12,x:150,y:440},{id:13,x:75,y:440},{id:14,x:112,y:375},{id:15,x:150,y:310},{id:22,x:112,y:245},{id:23,x:75,y:180},{id:24,x:150,y:180},{id:17,x:225,y:180},{id:18,x:263,y:115},{id:25,x:300,y:180},{id:4,x:412,y:245},{id:29,x:412,y:375},{id:10,x:300,y:440},{id:21,x:188,y:375},{id:16,x:188,y:245}];
+            conns = [[1,18],[18,17],[17,25],[25,3],[3,2],[2,1],[17,24],[24,23],[23,22],[22,15],[15,16],[16,17],[3,26],[26,27],[27,28],[28,5],[5,4],[4,3],[15,14],[14,13],[13,12],[12,11],[11,21],[21,15],[5,29],[29,9],[9,8],[8,7],[7,6],[6,5],[11,20],[20,19],[19,30],[30,9],[9,10],[10,11]];
+        }
+
+        // Fisher-Yates shuffle. In online games the shuffle is seeded so both players get the identical board.
+        const rand = (gameMode === 'online' && seed !== undefined) ? mulberry32(seed) : Math.random;
+        const nums = Array.from({length: nodeCount}, (_, i) => i + 1);
+        for (let i = nums.length - 1; i > 0; i--) {
+            const j = Math.floor(rand() * (i + 1));
+            [nums[i], nums[j]] = [nums[j], nums[i]];
+        }
         
         conns.forEach(([a, b]) => {
             if(!adjacency[a]) adjacency[a] = []; 
@@ -948,11 +1325,12 @@
             const c = document.createElementNS("http://www.w3.org/2000/svg", "circle"); 
             c.setAttribute("cx", p.x); 
             c.setAttribute("cy", p.y); 
-            c.setAttribute("r", 22);
+            c.setAttribute("r", nodeRadius);
             const t = document.createElementNS("http://www.w3.org/2000/svg", "text"); 
             t.setAttribute("x", p.x); 
-            t.setAttribute("y", p.y+5); 
-            t.setAttribute("text-anchor", "middle"); 
+            t.setAttribute("y", p.y + Math.round(fontSize * 0.35)); 
+            t.setAttribute("text-anchor", "middle");
+            t.style.fontSize = fontSize + "px";
             t.textContent = nums[i];
             g.append(c, t); 
             svg.appendChild(g);
@@ -980,8 +1358,10 @@
                 }
             });
         });
+        const dn = i => (gameMode === 'online' && om && om.seat === i + 1) ? `${names[i]} (you)` : names[i];
+        const safe = t => String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
         document.getElementById('score-summary').innerHTML = 
-            `<span style="color:var(--p1)">${names[0]}: ${s[1]}</span> | <span style="color:var(--p2)">${names[1]}: ${s[2]}</span>`;
+            `<span style="color:var(--p1)">${safe(dn(0))}: ${s[1]}</span> | <span style="color:var(--p2)">${safe(dn(1))}: ${s[2]}</span>`;
         return s;
     }
 
@@ -999,7 +1379,6 @@
         
         overlay.style.display = 'block';
         
-        // Determine winner and set text color to match the player
         if (s[1] > s[2]) {
             winnerText.textContent = names[0] + " Wins!";
             winnerText.style.color = "var(--p1)";
@@ -1013,12 +1392,1100 @@
     }
 
     function requestFinish() { 
+        if (gameMode === 'online') { onlineRequestFinish(); return; }
         if(!isAIThinking && gameActive && isPlayerTurnActive && !isCalculating) { 
             finishRequested = true; 
             document.getElementById('finish-btn').style.background = "#c0392b"; 
             document.getElementById('finish-btn').textContent = "Finishing Soon...";
         } 
     }
+
+    /* =====================================================================
+       ONLINE ROOMS & TOURNAMENT
+       ---------------------------------------------------------------------
+       Transport: MQTT over WebSockets (same public broker approach as Bingo).
+       Topics (per room):
+         constellation-v1/<room>/down     host  -> everybody (state, assignments)
+         constellation-v1/<room>/up       player -> host (join, ready, results)
+         constellation-v1/<room>/m/<id>   the two players of one match
+       The host is the tournament authority (roster, pairing, scores).
+       Each match is played peer-to-peer: the board and every dice roll are
+       derived from a shared seed, and the only thing exchanged is the move
+       history (a short list of numbers), so both screens always agree.
+       ===================================================================== */
+    const MQTT_URL = 'wss://broker.emqx.io:8084/mqtt';
+    const TOPIC_ROOT = 'constellation-v1';
+    const HB_MS = 8000;            // player heartbeat
+    const OFFLINE_MS = 30000;      // host marks a silent player offline
+    const STATE_MS = 5000;         // host re-broadcasts state at least this often
+    const HELLO_MS = 3000;         // match keep-alive / sync ping
+    const OPP_GONE_MS = 45000;     // show "opponent left" after this long
+    const REMATCH_WAIT_MS = 30000; // avoid instant rematches for this long
+    const LINGER_MS = 120000;      // keep answering sync requests after a match
+    const PTS_WIN = 3, PTS_DRAW = 1;
+    const HOST_SAVE_KEY = 'constellation-host-v1';
+    const MAX_PASS_STREAK = 6;     // 3 passes each in a row ends the game
+
+    let om = null;       // the online match I am currently in (or just finished)
+    let curScreen = 'mode';
+    const ON = {
+        role: null, room: null, myId: null, myName: '',
+        client: null, connected: false, subs: {},
+        tour: null,        // host only: authoritative tournament data
+        view: null,        // latest STATE (everyone, host included)
+        joined: false, joinFailed: '', lastHostMsg: 0, joinTimer: null,
+        timers: [], pendingResult: null, old: {}, finalShown: false, finalT: null,
+        lastNeedAssign: 0, bcastT: null, readySent: 0
+    };
+
+    /* ---------- small helpers ---------- */
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const rid = (n = 6) => Math.random().toString(36).slice(2, 2 + n);
+    const ordinal = n => n + (['th', 'st', 'nd', 'rd'][(n % 100 >= 11 && n % 100 <= 13) ? 0 : (n % 10 < 4 ? n % 10 : 0)]);
+    const store = {
+        get(k, sess) { try { return JSON.parse((sess ? sessionStorage : localStorage).getItem(k)); } catch (e) { return null; } },
+        set(k, v, sess) { try { (sess ? sessionStorage : localStorage).setItem(k, JSON.stringify(v)); } catch (e) {} },
+        del(k, sess) { try { (sess ? sessionStorage : localStorage).removeItem(k); } catch (e) {} }
+    };
+
+    function mulberry32(a) {
+        return function () {
+            a |= 0; a = a + 0x6D2B79F5 | 0;
+            let t = Math.imul(a ^ a >>> 15, 1 | a);
+            t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+            return ((t ^ t >>> 14) >>> 0) / 4294967296;
+        };
+    }
+    // Dice for turn k of a match: identical on both devices.
+    function diceFor(seed, k, board) {
+        const r = mulberry32((seed ^ Math.imul(k + 1, 0x9E3779B1)) >>> 0);
+        const maxDie = maxDieForBoard(board);
+        return [0, 1, 2].map(() => Math.floor(r() * maxDie) + 1);
+    }
+    // Every value a player could legally reach with these 3 dice (used to check the opponent's moves).
+    function reachableValues(d) {
+        const out = new Set(), ops = ['+', '-', '*', '/'];
+        [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]].forEach(([i, j, k]) => {
+            ops.forEach(o1 => {
+                const r1 = evalCalc(d[i], d[j], o1);
+                if (r1 === null) return;
+                ops.forEach(o2 => {
+                    [evalCalc(r1, d[k], o2), evalCalc(d[k], r1, o2)].forEach(r => {
+                        if (r !== null && Number.isInteger(r)) out.add(r);
+                    });
+                });
+            });
+        });
+        return out;
+    }
+
+    /* ranking: highest first; equal players share a place */
+    function rankPlayers(list, rankBy) {
+        const key = p => rankBy === 'score' ? [p.score, p.pts] : [p.pts, p.score];
+        const arr = list.slice().sort((a, b) => {
+            const ka = key(a), kb = key(b);
+            return (kb[0] - ka[0]) || (kb[1] - ka[1]) || a.name.localeCompare(b.name);
+        });
+        const out = [];
+        arr.forEach((p, i) => {
+            const prev = out[i - 1];
+            const same = prev && key(prev).join() === key(p).join();
+            out.push(Object.assign({}, p, { place: same ? prev.place : i + 1 }));
+        });
+        return out;
+    }
+
+    /* ---------- screens ---------- */
+    function showScreen(name) {
+        curScreen = name;
+        const flexModals = { mode: 'mode-modal', setup: 'setup-modal', online: 'online-modal', host: 'host-modal', join: 'join-modal' };
+        Object.values(flexModals).forEach(id => $(id).style.display = 'none');
+        $('rules-modal').style.display = 'none';
+        $('lb-modal').style.display = 'none';
+        $('room-view').style.display = 'none';
+        $('final-view').style.display = 'none';
+        $('game-header').style.display = 'none';
+        $('game-layout').style.display = 'none';
+        if (flexModals[name]) $(flexModals[name]).style.display = 'flex';
+        else if (name === 'room') $('room-view').style.display = 'block';
+        else if (name === 'final') $('final-view').style.display = 'block';
+        else if (name === 'game') { $('game-header').style.display = 'flex'; $('game-layout').style.display = 'flex'; }
+        netStatus();
+    }
+    function pickOpt(btn) {
+        btn.parentElement.querySelectorAll('.option-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+    }
+    function openOnline() {
+        showScreen('online');
+        const s = store.get(HOST_SAVE_KEY);
+        const ok = s && s.tour && s.tour.status !== 'finished' && Date.now() - s.ts < 12 * 3600 * 1000;
+        const b = $('resume-btn');
+        b.style.display = ok ? '' : 'none';
+        if (ok) b.textContent = `↩ Resume room ${s.room} (${Object.keys(s.tour.players).length} players)`;
+    }
+    function openHostSetup() {
+        showScreen('host');
+        const n = $('host-name-in');
+        if (!n.value) n.value = store.get('cstl-name') || '';
+        n.focus();
+    }
+    function openJoin(code) {
+        showScreen('join');
+        const ci = $('join-code'), inv = !!code;
+        ci.value = code || '';
+        ci.readOnly = inv;
+        $('join-invite-note').style.display = inv ? 'block' : 'none';
+        $('join-back').style.display = inv ? 'none' : '';
+        $('join-err').textContent = '';
+        const n = $('join-name');
+        if (!n.value) n.value = store.get('cstl-name') || '';
+        (inv ? n : ci).focus();
+    }
+    function joinSubmit() {
+        const code = $('join-code').value.trim(), name = $('join-name').value.trim();
+        if (!/^\d{4}$/.test(code)) { $('join-err').textContent = 'Please enter the 4-digit room code.'; return; }
+        if (!name) { $('join-err').textContent = 'Please enter your name.'; return; }
+        joinRoom(code, name.slice(0, 14));
+    }
+    function toggleFs() {
+        if (document.fullscreenElement) document.exitFullscreen();
+        else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+    }
+    function inviteLink() { return `${location.href.split(/[?#]/)[0]}?room=${ON.room}`; }
+    function copyText(text, btnId) {
+        const btn = $(btnId), original = btn.textContent;
+        const done = () => { btn.textContent = '✓ Copied!'; setTimeout(() => btn.textContent = original, 1500); };
+        const fallback = () => {
+            const tmp = document.createElement('input');
+            tmp.value = text; document.body.appendChild(tmp); tmp.select();
+            try { document.execCommand('copy'); done(); } catch (e) { prompt('Copy this:', text); }
+            document.body.removeChild(tmp);
+        };
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback);
+        else fallback();
+    }
+    function copyCode() { copyText(ON.room, 'rv-copy-code'); }
+    function copyLink() { copyText(inviteLink(), 'rv-copy-link'); }
+
+    /* ---------- networking ---------- */
+    const tUp = () => `${TOPIC_ROOT}/${ON.room}/up`;
+    const tDown = () => `${TOPIC_ROOT}/${ON.room}/down`;
+    const tM = id => `${TOPIC_ROOT}/${ON.room}/m/${id}`;
+
+    function netConnect(onConnect) {
+        netClose(true);
+        const opts = { clientId: 'cstl_' + ON.myId + '_' + rid(4), clean: true, connectTimeout: 8000, keepalive: 30, reconnectPeriod: 2000 };
+        if (ON.role === 'player') {
+            // If this device vanishes (closed tab, lost wifi) the broker tells the host for us.
+            opts.will = { topic: tUp(), payload: JSON.stringify({ type: 'LEAVE', room: ON.room, from: ON.myId, crash: true }), qos: 0, retain: false };
+        }
+        const c = mqtt.connect(MQTT_URL, opts);
+        ON.client = c;
+        c.on('connect', () => {
+            ON.connected = true;
+            Object.keys(ON.subs).forEach(t => c.subscribe(t, { qos: ON.subs[t] }));
+            netStatus();
+            if (onConnect) onConnect();
+        });
+        c.on('close', () => { ON.connected = false; netStatus(); });
+        c.on('error', () => { netStatus(); });
+        c.on('message', (topic, payload) => {
+            let msg;
+            try { msg = JSON.parse(payload.toString()); } catch (e) { return; }
+            onNet(topic, msg);
+        });
+    }
+    function netClose(keepTimers) {
+        if (ON.client) { try { ON.client.end(true); } catch (e) {} }
+        ON.client = null; ON.connected = false;
+        if (!keepTimers) { ON.timers.forEach(t => clearInterval(t)); ON.timers = []; }
+    }
+    function netStatus() {
+        const pill = $('net-pill');
+        if (!pill) return;
+        const show = ON.role && !ON.connected && curScreen !== 'mode';
+        pill.style.display = show ? 'block' : 'none';
+        if (curScreen === 'room') renderRoom();
+    }
+    function pub(topic, obj, qos) {
+        obj.room = ON.room; obj.from = ON.myId;
+        if (ON.client && ON.client.connected) {
+            try { ON.client.publish(topic, JSON.stringify(obj), { qos: qos || 0 }); } catch (e) {}
+        }
+    }
+    // Messages to the host. When I AM the host they are also handled locally.
+    function sendUp(obj, qos) {
+        if (qos === undefined) qos = 1;
+        pub(tUp(), obj, qos);
+        if (ON.role === 'host') hostOnUp(obj);
+    }
+    // Host -> everyone. The host's own screen is also "a player", so loop it back locally.
+    function sendDown(obj, qos) {
+        if (qos === undefined) qos = 1;
+        pub(tDown(), obj, qos);
+        playerOnDown(obj);
+    }
+    function subTopic(t, qos) {
+        ON.subs[t] = qos;
+        if (ON.client && ON.client.connected) ON.client.subscribe(t, { qos });
+    }
+    function unsubTopic(t) {
+        delete ON.subs[t];
+        if (ON.client && ON.client.connected) { try { ON.client.unsubscribe(t); } catch (e) {} }
+    }
+    function onNet(topic, msg) {
+        if (!msg || msg.room !== ON.room) return;
+        if (topic === tUp()) { if (ON.role === 'host' && msg.from !== ON.myId) hostOnUp(msg); }
+        else if (topic === tDown()) { if (ON.role === 'player') playerOnDown(msg); }
+        else if (topic.indexOf(`${TOPIC_ROOT}/${ON.room}/m/`) === 0) onMatchMsg(topic.split('/').pop(), msg);
+    }
+    function startCommonTimers() {
+        ON.timers.push(setInterval(() => { if (ON.pendingResult) flushResult(); }, 5000));
+        ON.timers.push(setInterval(() => { if (curScreen === 'room') renderRoom(); }, 4000));
+    }
+
+    /* =====================================================================
+       HOST: tournament authority
+       ===================================================================== */
+    function newPlayer(id, name) {
+        const now = Date.now();
+        return { id, name, pts: 0, score: 0, w: 0, d: 0, l: 0, gp: 0, state: 'idle', on: true, since: now, lastSeen: now, mid: null, opp: {}, wasWaiting: false };
+    }
+    function uniqueName(t, name, id) {
+        name = String(name || 'Player').trim().slice(0, 14) || 'Player';
+        const taken = x => Object.values(t.players).some(p => p.id !== id && p.name.toLowerCase() === x.toLowerCase());
+        let n = name, i = 2;
+        while (taken(n)) { n = name.slice(0, 11) + ' ' + i; i++; }
+        return n;
+    }
+    function matchPayload(m, fresh) {
+        return { id: m.id, p1: m.p1, p2: m.p2, n1: m.n1, n2: m.n2, seed: m.seed, board: m.board, tl: m.tl, fresh: !!fresh };
+    }
+
+    function hostCreateRoom() {
+        const name = ($('host-name-in').value.trim() || 'Host').slice(0, 14);
+        const opt = k => document.querySelector(`#host-modal .option-group[data-key="${k}"] .active`).dataset.val;
+        const set = { board: opt('board'), tl: parseInt(opt('tl'), 10), rb: opt('rb') };
+        const hostPlays = $('host-plays').checked;
+        store.set('cstl-name', name);
+        ON.role = 'host';
+        ON.room = String(Math.floor(1000 + Math.random() * 9000));
+        ON.myId = 'h' + rid(8);
+        ON.myName = name;
+        ON.tour = { room: ON.room, status: 'lobby', set, hostId: ON.myId, hostPlays, players: {}, matches: {}, removed: {}, matchSeq: 0, created: Date.now(), n: 0 };
+        if (hostPlays) ON.tour.players[ON.myId] = newPlayer(ON.myId, name);
+        hostBoot();
+    }
+    function hostBoot() {
+        ON.subs = {};
+        ON.subs[tUp()] = 1;
+        ON.subs[`${TOPIC_ROOT}/${ON.room}/m/#`] = 0;   // lets the host show live scores
+        ON.joined = true; ON.finalShown = false;
+        showScreen('room');
+        netConnect(() => hostBroadcast());
+        ON.timers.push(setInterval(hostTick, 2000));
+        startCommonTimers();
+        hostBroadcast();
+    }
+    function hostResume() {
+        const s = store.get(HOST_SAVE_KEY);
+        if (!s || !s.tour) return;
+        ON.role = 'host'; ON.room = s.room; ON.myId = s.myId; ON.myName = s.myName; ON.tour = s.tour;
+        const now = Date.now();
+        Object.values(ON.tour.players).forEach(p => { p.on = p.id === ON.myId; p.lastSeen = now; });
+        hostBoot();
+        const me = ON.tour.players[ON.myId];
+        if (me && me.state === 'playing' && me.mid) {
+            const m = ON.tour.matches[me.mid];
+            if (m && m.status === 'active') startOnlineMatch(matchPayload(m, false));
+        }
+    }
+    function hostSave() {
+        if (ON.role !== 'host' || !ON.tour) return;
+        store.set(HOST_SAVE_KEY, { tour: ON.tour, room: ON.room, myId: ON.myId, myName: ON.myName, ts: Date.now() });
+    }
+    function buildState() {
+        const t = ON.tour;
+        return {
+            type: 'STATE', st: t.status, set: t.set, hostId: t.hostId, hostPlays: t.hostPlays, n: t.n,
+            players: Object.values(t.players).map(p => ({ id: p.id, name: p.name, pts: p.pts, score: p.score, w: p.w, d: p.d, l: p.l, gp: p.gp, state: p.state, on: p.on, mid: p.mid })),
+            done: Object.values(t.matches).filter(m => m.status === 'done' && m.endedAt && Date.now() - m.endedAt < 15 * 60000 && (m.void || (m.res && m.res.reason === 'forfeit')))
+                .map(m => ({ id: m.id, r: m.void ? 'void' : 'forfeit', fb: m.fb || '' })),
+            matches: Object.values(t.matches).filter(m => m.status === 'active').map(m => ({ id: m.id, p1: m.p1, p2: m.p2, n1: m.n1, n2: m.n2, s1: m.live.s1, s2: m.live.s2, mv: m.live.mv }))
+        };
+    }
+    function hostBroadcast() {
+        clearTimeout(ON.bcastT); ON.bcastT = null;
+        if (!ON.tour) return;
+        ON.tour.n++;
+        ON.tour._lastB = Date.now();
+        hostSave();
+        sendDown(buildState(), 0);
+    }
+    function hostChanged() { if (!ON.bcastT) ON.bcastT = setTimeout(hostBroadcast, 150); }
+
+    function hostTick() {
+        const t = ON.tour; if (!t) return;
+        const now = Date.now(); let changed = false;
+        Object.values(t.players).forEach(p => {
+            if (p.id !== ON.myId && p.on && now - p.lastSeen > OFFLINE_MS) {
+                p.on = false; changed = true;
+                if (p.state === 'waiting') { p.state = 'idle'; p.wasWaiting = true; }
+            }
+        });
+        if (t.status === 'running') tryPair();
+        if (changed) hostChanged();
+        else if (now - (t._lastB || 0) > STATE_MS) hostBroadcast();
+    }
+
+    function hostSetWaiting(p) { p.state = 'waiting'; p.since = Date.now(); p.wasWaiting = false; }
+
+    function hostOnUp(msg) {
+        const t = ON.tour; if (!t || !msg || !msg.type) return;
+        const now = Date.now(), id = msg.from, p = t.players[id];
+        switch (msg.type) {
+            case 'JOIN': {
+                if (t.removed[id]) { sendDown({ type: 'KICK', to: id }); return; }
+                let pl = p;
+                if (!pl) {
+                    if (t.status === 'ending' || t.status === 'finished') {
+                        sendDown({ type: 'REJECT', to: id, reason: t.status === 'finished' ? 'This tournament has already finished.' : 'This tournament is wrapping up and is not accepting new players.' });
+                        return;
+                    }
+                    pl = t.players[id] = newPlayer(id, uniqueName(t, msg.name, id));
+                }
+                pl.on = true; pl.lastSeen = now;
+                const m = pl.mid && t.matches[pl.mid];
+                if (pl.state === 'playing' && m && m.status === 'active') {
+                    sendDown({ type: 'ASSIGN', to: [id], m: matchPayload(m, false) });   // came back mid-game
+                } else {
+                    pl.state = 'idle'; pl.mid = null;
+                    if (t.status === 'running') hostSetWaiting(pl);
+                }
+                hostChanged(); tryPair();
+                break;
+            }
+            case 'HB':
+                if (!p) { if (!t.removed[id]) sendDown({ type: 'NEED_JOIN', to: id }, 0); break; }
+                p.lastSeen = now;
+                if (!p.on) {
+                    p.on = true;
+                    if (p.wasWaiting && t.status === 'running' && p.state === 'idle') hostSetWaiting(p);
+                    p.wasWaiting = false;
+                    hostChanged();
+                }
+                break;
+            case 'LEAVE':
+                if (!p) break;
+                p.on = false;
+                if (p.state === 'waiting') p.state = 'idle';
+                hostChanged();
+                break;
+            case 'READY':
+                if (!p || p.state === 'playing') break;
+                p.on = true; p.lastSeen = now;
+                if (t.status === 'running') hostSetWaiting(p);
+                hostChanged(); tryPair();
+                break;
+            case 'NEED_ASSIGN': {
+                const m = p && p.mid && t.matches[p.mid];
+                if (m && m.status === 'active') sendDown({ type: 'ASSIGN', to: [id], m: matchPayload(m, false) });
+                break;
+            }
+            case 'RESULT': hostOnResult(msg); break;
+        }
+    }
+
+    function hostOnResult(msg) {
+        const t = ON.tour, m = t.matches[msg.mid];
+        sendDown({ type: 'ACK', to: msg.from, mid: msg.mid }, 1);
+        if (!m || m.status !== 'active') return;
+        const s1 = Math.max(0, msg.s1 | 0), s2 = Math.max(0, msg.s2 | 0);
+        let winner;
+        if (msg.reason === 'forfeit' && (msg.fb === m.p1 || msg.fb === m.p2)) winner = msg.fb === m.p1 ? 2 : 1;
+        else winner = s1 > s2 ? 1 : (s2 > s1 ? 2 : 0);
+        m.status = 'done'; m.winner = winner; m.res = { s1, s2, reason: msg.reason || 'normal' }; m.endedAt = Date.now(); m.fb = msg.fb || '';
+        [m.p1, m.p2].forEach(pid => { const p = t.players[pid]; if (p && p.mid === m.id) { p.mid = null; p.state = 'idle'; } });
+        hostRecompute(); hostChanged(); hostCheckFinish();
+    }
+    function hostRecompute() {
+        const t = ON.tour;
+        Object.values(t.players).forEach(p => { p.pts = p.score = p.w = p.d = p.l = p.gp = 0; });
+        Object.values(t.matches).forEach(m => {
+            if (m.status !== 'done' || m.void) return;
+            const a = t.players[m.p1], b = t.players[m.p2], r = m.res;
+            if (a) { a.gp++; a.score += r.s1; }
+            if (b) { b.gp++; b.score += r.s2; }
+            if (m.winner === 1) { if (a) { a.w++; a.pts += PTS_WIN; } if (b) b.l++; }
+            else if (m.winner === 2) { if (b) { b.w++; b.pts += PTS_WIN; } if (a) a.l++; }
+            else { if (a) { a.d++; a.pts += PTS_DRAW; } if (b) { b.d++; b.pts += PTS_DRAW; } }
+        });
+    }
+    const hostActiveMatches = () => Object.values(ON.tour.matches).filter(m => m.status === 'active');
+
+    function tryPair() {
+        const t = ON.tour;
+        if (!t || t.status !== 'running') return;
+        const now = Date.now();
+        const pool = Object.values(t.players).filter(p => p.state === 'waiting' && p.on).sort((a, b) => a.since - b.since);
+        const used = new Set();
+        const everyone = Object.values(t.players).filter(p => p.on && (p.state === 'waiting' || p.state === 'playing'));
+        const freshExists = (a, b) => everyone.some(p => p.id !== a.id && p.id !== b.id && ((a.opp[p.id] || 0) === 0 || (b.opp[p.id] || 0) === 0));
+        pool.forEach(a => {
+            if (used.has(a.id)) return;
+            let best = null, bc = Infinity;
+            pool.forEach(b => {
+                if (b === a || used.has(b.id)) return;
+                const c = a.opp[b.id] || 0;
+                if (c < bc) { bc = c; best = b; }       // fewest previous meetings; ties -> waited longest
+            });
+            if (!best) return;
+            // Don't rematch straight away if someone new could be available soon.
+            if (bc > 0 && now - a.since < REMATCH_WAIT_MS && freshExists(a, best)) return;
+            used.add(a.id); used.add(best.id);
+            hostStartMatch(a, best);
+        });
+    }
+    function hostStartMatch(a, b) {
+        const t = ON.tour;
+        if (Math.random() < 0.5) { const x = a; a = b; b = x; }   // random colours
+        const id = 'm' + (++t.matchSeq) + rid(3);
+        const m = { id, p1: a.id, p2: b.id, n1: a.name, n2: b.name, seed: (Math.random() * 4294967296) >>> 0, board: t.set.board, tl: t.set.tl, status: 'active', started: Date.now(), live: { s1: 0, s2: 0, mv: 0 } };
+        t.matches[id] = m;
+        a.state = b.state = 'playing'; a.mid = b.mid = id;
+        a.opp[b.id] = (a.opp[b.id] || 0) + 1;
+        b.opp[a.id] = (b.opp[a.id] || 0) + 1;
+        sendDown({ type: 'ASSIGN', to: [a.id, b.id], m: matchPayload(m, true) });
+        hostChanged();
+    }
+
+    function hostStart() {
+        const t = ON.tour;
+        if (!t || t.status !== 'lobby') return;
+        if (Object.values(t.players).filter(p => p.on).length < 2) { alert('You need at least 2 players in the room to start.'); return; }
+        t.status = 'running'; t.startedAt = Date.now();
+        Object.values(t.players).forEach(p => { if (p.on && p.state === 'idle') hostSetWaiting(p); });
+        tryPair(); hostBroadcast();
+    }
+    function hostEnd() {
+        const t = ON.tour; if (!t) return;
+        if (t.status !== 'running') return;
+        if (!confirm('End the tournament?\n\nNo new games will be started. Games already in progress will be finished, then the final results are shown.')) return;
+        t.status = 'ending';
+        Object.values(t.players).forEach(p => { if (p.state === 'waiting') p.state = 'idle'; });
+        hostBroadcast(); hostCheckFinish();
+    }
+    function hostCheckFinish() {
+        const t = ON.tour;
+        if (t && t.status === 'ending' && hostActiveMatches().length === 0) hostFinish();
+    }
+    function hostForceFinish() {
+        const t = ON.tour; if (!t || t.status !== 'ending') return;
+        const act = hostActiveMatches();
+        if (!confirm(`Finish now?\n\n${act.length} unfinished game(s) will be cancelled and will not count.`)) return;
+        const ids = [];
+        act.forEach(m => { m.status = 'done'; m.void = true; m.endedAt = Date.now(); ids.push(m.id); [m.p1, m.p2].forEach(pid => { const p = t.players[pid]; if (p) { p.mid = null; p.state = 'idle'; } }); });
+        if (ids.length) sendDown({ type: 'VOID', mids: ids });
+        hostFinish();
+    }
+    function hostFinish() {
+        const t = ON.tour;
+        t.status = 'finished'; t.finishedAt = Date.now();
+        Object.values(t.players).forEach(p => { if (p.state === 'waiting') p.state = 'idle'; });
+        hostRecompute();
+        hostBroadcast();
+    }
+    function hostRemove(id) {
+        const t = ON.tour; if (!t || id === ON.myId) return;
+        const p = t.players[id]; if (!p) return;
+        if (!confirm(`Remove "${p.name}" from the room?`)) return;
+        t.removed[id] = true;
+        const m = p.mid && t.matches[p.mid];
+        if (m && m.status === 'active') {
+            const other = m.p1 === id ? m.p2 : m.p1, op = t.players[other];
+            m.status = 'done'; m.winner = m.p1 === id ? 2 : 1; m.res = { s1: m.live.s1, s2: m.live.s2, reason: 'forfeit' }; m.endedAt = Date.now(); m.fb = id;
+            if (op) { op.mid = null; op.state = 'idle'; }
+            sendDown({ type: 'FORFEIT_WIN', to: other, mid: m.id });
+        }
+        sendDown({ type: 'KICK', to: id });
+        delete t.players[id];
+        hostRecompute(); hostChanged(); hostCheckFinish();
+    }
+
+    /* =====================================================================
+       PLAYER: join, receive state & assignments
+       ===================================================================== */
+    function joinRoom(code, name) {
+        netClose();
+        ON.role = 'player'; ON.room = code; ON.myName = name; ON.tour = null; ON.view = null;
+        const sid = store.get('cstl-pid-' + code, true);
+        ON.myId = sid || ('p' + rid(8));
+        store.set('cstl-pid-' + code, ON.myId, true);
+        store.set('cstl-name', name);
+        store.set('cstl-session', { room: code, name }, true);
+        ON.subs = {}; ON.subs[tDown()] = 1;
+        ON.joined = false; ON.joinFailed = ''; ON.finalShown = false; ON.lastHostMsg = Date.now();
+        showScreen('room');
+        renderRoom();
+        netConnect(() => sendUp({ type: 'JOIN', name }, 1));      // also re-sent after every reconnect
+        clearTimeout(ON.joinTimer);
+        ON.joinTimer = setTimeout(() => {
+            if (!ON.joined && !ON.joinFailed) { ON.joinFailed = `Room ${ON.room} was not found, or the host is not online.`; renderRoom(); }
+        }, 15000);
+        ON.timers.push(setInterval(() => sendUp({ type: 'HB' }, 0), HB_MS));
+        ON.timers.push(setInterval(() => { if (curScreen === 'room') renderRoom(); }, 3000));
+        startCommonTimers();
+    }
+    function retryJoin() { joinRoom(ON.room, ON.myName); }
+
+    function playerOnDown(msg) {
+        if (!msg || msg.room !== ON.room) return;
+        if (msg.to) {
+            const ok = Array.isArray(msg.to) ? msg.to.indexOf(ON.myId) >= 0 : msg.to === ON.myId;
+            if (!ok) return;
+        }
+        switch (msg.type) {
+            case 'STATE': ON.lastHostMsg = Date.now(); onState(msg); break;
+            case 'ASSIGN': if (msg.m && (!om || om.id !== msg.m.id)) startOnlineMatch(msg.m); break;
+            case 'NEED_JOIN': sendUp({ type: 'JOIN', name: ON.myName }, 1); break;
+            case 'ACK': if (ON.pendingResult && ON.pendingResult.mid === msg.mid) ON.pendingResult = null; break;
+            case 'VOID': if (om && !om.over && msg.mids && msg.mids.indexOf(om.id) >= 0) omFinish('void'); break;
+            case 'FORFEIT_WIN': if (om && om.id === msg.mid && !om.over) omFinish('forfeit', om.oppId); break;
+            case 'KICK':
+                store.del('cstl-session', true);
+                alert('The host has removed you from the room.');
+                location.href = location.pathname;
+                break;
+            case 'REJECT':
+                ON.joinFailed = msg.reason || 'Could not join this room.';
+                store.del('cstl-session', true);
+                clearTimeout(ON.joinTimer);
+                renderRoom();
+                break;
+        }
+    }
+
+    function onState(v) {
+        ON.view = v;
+        const me = v.players.find(p => p.id === ON.myId);
+        if (!ON.joined && ON.role === 'player' && (me || v.st === 'finished')) {
+            ON.joined = true; ON.joinFailed = ''; clearTimeout(ON.joinTimer);
+        }
+        // Recover a lost assignment (e.g. the message was missed).
+        if (ON.role === 'player' && me && me.state === 'playing' && me.mid && (!om || om.id !== me.mid) && Date.now() - ON.lastNeedAssign > 4000) {
+            ON.lastNeedAssign = Date.now();
+            sendUp({ type: 'NEED_ASSIGN' }, 1);
+        }
+        if (om && !om.over && v.done) {
+            const d = v.done.find(x => x.id === om.id);
+            if (d) omFinish(d.r === 'void' ? 'void' : 'forfeit', d.fb);
+        }
+        if (curScreen === 'room') renderRoom();
+        if ($('lb-modal').style.display === 'flex') renderLbModal();
+        updateOverBtn();
+        if (v.st === 'finished' && ON.joined) maybeShowFinal();
+    }
+
+    function leaveRoom(skipConfirm) {
+        if (!skipConfirm) {
+            if (ON.role === 'host') { if (!confirm('Close the room? Everyone will be disconnected.')) return; }
+            else if (om && !om.over) { if (!confirm('Leave the room? Your current game will be forfeited.')) return; }
+            else if (!confirm('Leave the room?')) return;
+        }
+        if (ON.role === 'player') {
+            if (om && !om.over) { pub(tM(om.id), { type: 'FORFEIT', fb: ON.myId }, 1); omFinish('forfeit', ON.myId); }
+            if (ON.client && ON.client.connected) pub(tUp(), { type: 'LEAVE' }, 1);
+        }
+        store.del('cstl-session', true);
+        if (ON.role === 'host') store.del(HOST_SAVE_KEY);
+        setTimeout(() => { location.href = location.pathname; }, 150);
+    }
+
+    function onlineReady() {
+        const v = ON.view;
+        if (v && v.st === 'finished') { showFinal(); return; }
+        if (v && v.st === 'running') { ON.readySent = Date.now(); sendUp({ type: 'READY' }, 1); }
+        showScreen('room'); renderRoom();
+    }
+
+    /* =====================================================================
+       MATCH ENGINE (two players, peer-to-peer, deterministic)
+       history = list of ints; e % 100 = node claimed (0 = pass), e >= 100 = "request finish"
+       ===================================================================== */
+    function startOnlineMatch(m) {
+        if (om) omCleanup(om);
+        const seat = m.p1 === ON.myId ? 1 : 2;
+        om = {
+            id: m.id, seat, oppId: seat === 1 ? m.p2 : m.p1, oppName: seat === 1 ? m.n2 : m.n1,
+            seed: m.seed, board: m.board, tl: m.tl | 0, history: [], applied: 0, over: false, result: null,
+            finishFlag: false, finishBy: 0, passStreak: 0, myFinishPending: false,
+            synced: !!m.fresh, lastOppSeen: Date.now(), advT: null, helloT: null, tickT: null, turnEnd: 0,
+            nodeVals: {}, lastHelloReply: 0
+        };
+        subTopic(tM(om.id), 1);
+        gameMode = 'online'; boardType = m.board; names = [m.n1, m.n2];
+        currentPlayer = 1; finishRequested = false; selectedOp = null; firstNumIdx = secondNumIdx = null;
+        isCalculating = false; isAIThinking = false; clearTimeout(calculationTimeout);
+        $('game-over-overlay').style.display = 'none';
+        $('opp-gone').style.display = 'none';
+        $('ai-status').textContent = '';
+        $('lb-modal').style.display = 'none';
+        $('rules-modal').style.display = 'none';
+        setOnlineUI(true);
+        showScreen('game');
+        initGame(om.seed);
+        document.querySelectorAll('.node').forEach(n => { om.nodeVals[parseInt(n.id.split('-')[1], 10)] = parseInt(n.querySelector('text').textContent, 10); });
+        gameActive = true;
+        calculateScores();
+        om.helloT = setInterval(omHello, HELLO_MS);
+        om.tickT = setInterval(omTick, 1000);
+        omHello();
+        onlineBeginTurn();
+        if (ON.role === 'host') hostChanged();
+    }
+    function omCleanup(prev) {
+        clearInterval(prev.helloT); clearInterval(prev.tickT); clearTimeout(prev.advT);
+        ON.old[prev.id] = prev.history.slice();
+        const id = prev.id;
+        setTimeout(() => { delete ON.old[id]; unsubTopic(tM(id)); }, LINGER_MS);
+    }
+    function setOnlineUI(on) {
+        $('hdr-new').style.display = on ? 'none' : '';
+        $('hdr-forfeit').style.display = on ? '' : 'none';
+        $('hdr-lb').style.display = on ? '' : 'none';
+        $('go-btn').onclick = on ? onlineReady : () => location.reload();
+        if (!on) $('turn-timer').style.display = 'none';
+    }
+    function omHello() {
+        if (!om) return;
+        pub(tM(om.id), { type: 'HELLO', len: om.history.length }, 0);
+    }
+    function omPubMS() {
+        if (!om) return;
+        pub(tM(om.id), { type: 'MS', h: om.history, s: om.s || [0, 0] }, 1);
+    }
+    function omValidEvent(e, i, owned) {
+        if (!Number.isInteger(e) || e < 0 || e >= 200) return false;
+        const n = e % 100;
+        if (n === 0) return true;
+        if (!(n in om.nodeVals) || owned.has(n)) return false;
+        return reachableValues(diceFor(om.seed, i, om.board)).has(om.nodeVals[n]);
+    }
+    // Take the opponent's longer history if it is a valid continuation of mine.
+    function omAdopt(h) {
+        if (!Array.isArray(h) || h.length <= om.history.length || h.length > 400) return false;
+        for (let i = 0; i < om.history.length; i++) if (h[i] !== om.history[i]) return false;
+        const owned = new Set(om.history.filter(e => e % 100).map(e => e % 100));
+        for (let i = om.history.length; i < h.length; i++) {
+            if (!omValidEvent(h[i], i, owned)) return false;
+            if (h[i] % 100) owned.add(h[i] % 100);
+        }
+        om.history = h.slice();
+        omSync();
+        return true;
+    }
+    function omApplyEvent(e) {
+        const player = om.applied % 2 === 0 ? 1 : 2, n = e % 100;
+        if (n) {
+            const el = $('node-' + n);
+            if (el) { el.dataset.owner = player; el.classList.remove('highlight'); el.classList.add(player === 1 ? 'p1' : 'p2'); }
+            om.passStreak = 0;
+        } else om.passStreak++;
+        if (e >= 100) { om.finishFlag = true; if (!om.finishBy) om.finishBy = player; }
+        om.applied++;
+    }
+    function omOverNow() {
+        if (isBoardFull()) return true;
+        if (om.finishFlag && om.applied > 0 && om.applied % 2 === 0) return true;
+        return om.passStreak >= MAX_PASS_STREAK;
+    }
+    // Bring the screen up to date with om.history.
+    function omSync() {
+        while (om.applied < om.history.length) omApplyEvent(om.history[om.applied]);
+        const s = calculateScores();
+        om.s = [s[1], s[2]];
+        document.querySelectorAll('.node').forEach(n => n.classList.remove('highlight'));
+        clearTimeout(om.advT); om.advT = null;
+        om.turnEnd = 0;
+        isPlayerTurnActive = false;
+        if (ON.role === 'host' && ON.tour && ON.tour.matches[om.id] && ON.tour.matches[om.id].status === 'active') {
+            ON.tour.matches[om.id].live = { s1: s[1], s2: s[2], mv: om.history.length };
+            hostChanged();
+        }
+        if (omOverNow()) { omFinish('normal'); return; }
+        renderNumbers();
+        om.advT = setTimeout(() => { om.advT = null; onlineBeginTurn(); }, 900);   // brief pause so the claim is visible
+    }
+    function omCommit(e) {
+        om.history.push(e);
+        om.myFinishPending = false;
+        omSync();
+        omPubMS();
+    }
+
+    function onlineBeginTurn() {
+        if (!om || om.over) return;
+        const k = om.applied, player = k % 2 === 0 ? 1 : 2, mine = player === om.seat;
+        currentPlayer = player;
+        originalDice = diceFor(om.seed, k, om.board);
+        activeDice = originalDice.slice();
+        firstNumIdx = secondNumIdx = null; selectedOp = null; isCalculating = false;
+        clearTimeout(calculationTimeout);
+        const t = $('turn-indicator'), dot = t.querySelector('.turn-color-dot');
+        t.textContent = mine ? 'Your Turn' : `${names[player - 1]}'s Turn`;
+        dot.style.backgroundColor = player === 1 ? 'var(--p1)' : 'var(--p2)';
+        t.appendChild(dot);
+        t.className = player === 1 ? 'p1-turn' : 'p2-turn';
+        isPlayerTurnActive = mine && om.synced && gameActive;
+        om.turnEnd = om.tl > 0 ? Date.now() + om.tl * 1000 : 0;
+        let msg = '';
+        if (!om.synced) msg = '🔄 Syncing with opponent…';
+        else if (!mine) msg = `⏳ Waiting for ${names[player - 1]}…`;
+        if (om.finishFlag) msg += (msg ? '  ' : '') + `🏁 ${names[om.finishBy - 1]} asked to finish – the game ends after this round.`;
+        $('ai-status').textContent = msg;
+        renderNumbers(); highlightBoard(); updateFinishBtn();
+        omTick();
+    }
+    function updateFinishBtn() {
+        const b = $('finish-btn');
+        if (om && (om.finishFlag || om.myFinishPending)) { b.textContent = 'Finishing Soon...'; b.style.background = '#c0392b'; }
+        else { b.textContent = 'Request Finish'; b.style.background = ''; }
+    }
+    function omTick() {
+        if (!om || om.over) return;
+        const now = Date.now();
+        const el = $('turn-timer');
+        if (om.tl > 0 && om.turnEnd) {
+            const left = Math.max(0, Math.ceil((om.turnEnd - now) / 1000));
+            el.style.display = 'block';
+            el.textContent = '⏱ ' + left + 's';
+            el.classList.toggle('low', left <= 8);
+            if (left <= 0 && isPlayerTurnActive) {           // out of time: pass automatically
+                clearTimeout(calculationTimeout); isCalculating = false;
+                omCommit(om.myFinishPending ? 100 : 0);
+                return;
+            }
+        } else el.style.display = 'none';
+        const gone = now - om.lastOppSeen > OPP_GONE_MS;
+        $('opp-gone').style.display = gone ? 'block' : 'none';
+        if (gone) $('opp-gone-name').textContent = om.oppName;
+    }
+
+    // Hooks used by the existing game functions
+    function onlineClaim(id, val) {
+        if (!om || om.over || !isPlayerTurnActive || !gameActive) return;
+        if (activeDice.length !== 1 || activeDice[0] !== val) return;
+        const el = $('node-' + id);
+        if (!el || el.dataset.owner !== '0') return;
+        omCommit(id + (om.myFinishPending ? 100 : 0));
+    }
+    function onlinePass() {
+        if (!om || om.over || !isPlayerTurnActive || !gameActive) return;
+        clearTimeout(calculationTimeout); isCalculating = false;
+        omCommit(om.myFinishPending ? 100 : 0);
+    }
+    function onlineRequestFinish() {
+        if (!om || om.over || !isPlayerTurnActive || isCalculating || om.finishFlag) return;
+        om.myFinishPending = true;
+        updateFinishBtn();
+    }
+
+    function onMatchMsg(mid, msg) {
+        if (msg.from === ON.myId) return;
+        if (ON.role === 'host' && msg.type === 'MS' && ON.tour) {
+            const m = ON.tour.matches[mid];
+            if (m && m.status === 'active' && Array.isArray(msg.h) && msg.h.length >= m.live.mv) {
+                m.live = { s1: (msg.s && msg.s[0]) | 0, s2: (msg.s && msg.s[1]) | 0, mv: msg.h.length };
+                hostChanged();
+            }
+        }
+        const mine = !!(om && om.id === mid);
+        const hist = mine ? om.history : ON.old[mid];
+        if (!hist) return;
+        if (mine) {
+            if (msg.from !== om.oppId) return;
+            om.lastOppSeen = Date.now();
+            $('opp-gone').style.display = 'none';
+        }
+        switch (msg.type) {
+            case 'HELLO': {
+                const L = msg.len | 0;
+                if (L < hist.length) pub(tM(mid), { type: 'MS', h: hist, s: mine ? (om.s || [0, 0]) : [0, 0] }, 1);   // they are behind
+                else if (mine && L > hist.length && Date.now() - om.lastHelloReply > 1000) { om.lastHelloReply = Date.now(); omHello(); }  // I am behind: ask for state
+                if (mine && !om.synced && L <= hist.length) { omMarkSynced(); omHello(); }
+                break;
+            }
+            case 'MS':
+                if (!mine || om.over || !Array.isArray(msg.h)) break;
+                if (msg.h.length > om.history.length) omAdopt(msg.h);
+                else if (msg.h.length < om.history.length) omPubMS();
+                if (msg.h.length >= om.history.length) omMarkSynced();
+                break;
+            case 'FORFEIT':
+                if (mine && !om.over) omFinish('forfeit', msg.fb || msg.from);
+                break;
+        }
+    }
+    function omMarkSynced() {
+        if (om.synced) return;
+        om.synced = true;
+        if (!om.advT && !om.over) om.advT = setTimeout(() => { om.advT = null; onlineBeginTurn(); }, 50);
+    }
+
+    function omForfeit() {
+        if (!om || om.over) return;
+        if (!confirm('Forfeit this game? Your opponent will be awarded the win.')) return;
+        pub(tM(om.id), { type: 'FORFEIT', fb: ON.myId }, 1);
+        omFinish('forfeit', ON.myId);
+    }
+    function omClaimWin() {
+        if (!om || om.over) return;
+        if (!confirm(`Claim the win because ${om.oppName} has left the game?`)) return;
+        pub(tM(om.id), { type: 'FORFEIT', fb: om.oppId }, 1);
+        omFinish('forfeit', om.oppId);
+    }
+
+    function omFinish(reason, forfeiter) {
+        if (!om || om.over) return;
+        om.over = true; om.overAt = Date.now();
+        gameActive = false; isPlayerTurnActive = false;
+        clearTimeout(om.advT); clearTimeout(calculationTimeout); om.advT = null;
+        $('turn-timer').style.display = 'none';
+        $('opp-gone').style.display = 'none';
+        document.querySelectorAll('.node').forEach(n => n.classList.remove('highlight'));
+        const s = calculateScores();
+        activeDice = [];
+        renderNumbers();
+        const ti = $('turn-indicator'); ti.textContent = 'Game Over'; ti.className = 'over-turn';
+        $('ai-status').textContent = '';
+        let winner;
+        if (reason === 'void') winner = -1;
+        else if (reason === 'forfeit') winner = forfeiter === ON.myId ? 3 - om.seat : om.seat;
+        else winner = s[1] > s[2] ? 1 : (s[2] > s[1] ? 2 : 0);
+        om.result = { winner, s1: s[1], s2: s[2], reason, forfeiter };
+
+        const title = $('winner-text'), sub = $('go-sub');
+        const myCol = om.seat === 1 ? 'var(--p1)' : 'var(--p2)';
+        let line = `${esc(names[0])} ${s[1]} – ${s[2]} ${esc(names[1])}`;
+        if (winner === -1) { title.textContent = 'Game Cancelled'; title.style.color = 'var(--accent)'; line = 'The host ended the tournament before this game finished.'; }
+        else if (winner === 0) { title.textContent = '🤝 Draw!'; title.style.color = 'var(--accent)'; line += `<br>+${PTS_DRAW} point`; }
+        else if (winner === om.seat) {
+            title.textContent = '🎉 You Win!'; title.style.color = myCol;
+            if (reason === 'forfeit') line += `<br>${esc(om.oppName)} left the game – win by forfeit.`;
+            line += `<br>+${PTS_WIN} points`;
+        } else {
+            title.textContent = reason === 'forfeit' ? 'Game Forfeited' : 'Good Game!';
+            title.style.color = reason === 'forfeit' ? 'var(--accent)' : (om.seat === 1 ? 'var(--p2)' : 'var(--p1)');
+            line += reason === 'forfeit' ? '<br>You forfeited this game.' : `<br>${esc(om.oppName)} wins this one.`;
+        }
+        sub.innerHTML = line;
+        $('game-over-overlay').style.display = 'block';
+        updateOverBtn();
+
+        if (reason !== 'void') {
+            ON.pendingResult = { mid: om.id, s1: s[1], s2: s[2], reason, fb: forfeiter || '' };
+            flushResult();
+        }
+        if (ON.role === 'host') hostChanged();
+    }
+    function flushResult() {
+        const r = ON.pendingResult;
+        if (!r) return;
+        sendUp({ type: 'RESULT', mid: r.mid, s1: r.s1, s2: r.s2, reason: r.reason, fb: r.fb }, 1);
+    }
+    function updateOverBtn() {
+        if (!om || !om.over) return;
+        const v = ON.view, b = $('go-btn');
+        if (!b) return;
+        b.textContent = v && v.st === 'running' ? '▶ Ready for next game' : (v && v.st === 'finished' ? '🏆 See final results' : '📊 View standings');
+    }
+
+    /* =====================================================================
+       UI: room / leaderboard
+       ===================================================================== */
+    function boardHtml(v, opts) {
+        opts = opts || {};
+        const ranked = rankPlayers(v.players, v.set.rb);
+        if (!ranked.length) return '<div class="empty">No players yet – share the code!</div>';
+        const medal = p => p.gp === 0 ? '–' : (p.place <= 3 ? ['🥇', '🥈', '🥉'][p.place - 1] : p.place);
+        const byScore = v.set.rb === 'score';
+        let h = `<table class="lb"><thead><tr><th></th><th>Player</th><th class="num">W-D-L</th><th class="num">${byScore ? 'Pts' : 'Score'}</th><th class="num">${byScore ? 'Score' : 'Pts'}</th>${opts.host ? '<th></th>' : ''}</tr></thead><tbody>`;
+        ranked.forEach(p => {
+            const st = !p.on ? 'offline' : p.state;
+            const label = st === 'idle' ? (v.st === 'lobby' ? 'in lobby' : 'resting') : st;
+            const a = byScore ? p.pts : p.score, b = byScore ? p.score : p.pts;   // secondary, primary
+            h += `<tr class="${p.id === ON.myId ? 'me' : ''}">
+                <td class="rank">${medal(p)}</td>
+                <td><span class="pname">${esc(p.name)}${p.id === ON.myId ? ' (you)' : ''}${p.id === v.hostId ? ' ⭐' : ''}</span><span class="pstate"><span class="dot ${st}"></span>${label}</span></td>
+                <td class="num secondary">${p.w}-${p.d}-${p.l}</td>
+                <td class="num secondary">${a}</td>
+                <td class="num primary">${b}</td>
+                ${opts.host ? `<td class="num">${p.id === v.hostId ? '' : `<button class="x-btn" title="Remove player" onclick="hostRemove('${p.id}')">✕</button>`}</td>` : ''}
+            </tr>`;
+        });
+        return h + '</tbody></table>';
+    }
+    function liveHtml(v) {
+        if (!v.matches.length) return '<div class="empty">No games in progress.</div>';
+        return v.matches.map(m => `<div class="live-row">
+            <span class="c1">${esc(m.n1)}</span>
+            <span class="sc">${m.s1} – ${m.s2}<br><span class="mv">move ${m.mv}</span></span>
+            <span class="c2" style="text-align:right;">${esc(m.n2)}</span></div>`).join('');
+    }
+    function setBanner(kind, html) { $('rv-banner').innerHTML = html ? `<div class="banner ${kind}">${html}</div>` : ''; }
+
+    function renderRoom() {
+        if (curScreen !== 'room') return;
+        const v = ON.view, isHost = ON.role === 'host';
+        $('rv-code').textContent = ON.room || '----';
+        $('rv-share').style.display = isHost ? 'flex' : 'none';
+        $('rv-link').textContent = isHost ? inviteLink() : '';
+        $('rv-leave').textContent = isHost ? 'Close Room' : 'Leave';
+        const st = v ? v.st : 'lobby';
+        const badge = $('rv-badge');
+        badge.className = 'badge ' + st;
+        badge.textContent = { lobby: 'Lobby', running: 'Tournament Running', ending: 'Ending…', finished: 'Finished' }[st];
+        $('rv-start').style.display = isHost && st === 'lobby' ? '' : 'none';
+        $('rv-end').style.display = isHost && st === 'running' ? '' : 'none';
+        $('rv-force').style.display = isHost && st === 'ending' ? '' : 'none';
+
+        // ---- banner ----
+        if (!ON.joined) {
+            if (ON.joinFailed) setBanner('err', `<b>Could not join</b><br>${esc(ON.joinFailed)}<br><button class="control-btn sm" onclick="retryJoin()">Try Again</button><button class="control-btn sm alt" onclick="leaveRoom(true)">Back</button>`);
+            else setBanner('info', `<span class="spin">⏳</span> Connecting to room ${esc(ON.room)}…`);
+        } else if (!ON.connected) {
+            setBanner('warn', 'Connection lost – trying to reconnect…');
+        } else if (!isHost && Date.now() - ON.lastHostMsg > 20000) {
+            setBanner('warn', 'Lost contact with the host. Waiting for them to come back…');
+        } else if (v) {
+            const me = v.players.find(p => p.id === ON.myId);
+            const waiting = v.players.filter(p => p.state === 'waiting' && p.on).length;
+            const n = v.players.filter(p => p.on).length;
+            if (st === 'finished') setBanner('ok', '🏁 The tournament has finished!' + `<br><button class="control-btn sm" onclick="showFinal()">🏆 See Final Results</button>`);
+            else if (st === 'ending') setBanner('warn', `🏁 The tournament is ending. ${v.matches.length} final game${v.matches.length === 1 ? ' is' : 's are'} still being played – no new games will start.`);
+            else if (isHost) {
+                if (st === 'lobby') setBanner('info', `Share the room code or invite link. <b>${n}</b> player${n === 1 ? ' has' : 's have'} joined – press <b>Start Tournament</b> when everyone is in.`);
+                else setBanner('ok', `Tournament running – <b>${v.matches.length}</b> game${v.matches.length === 1 ? '' : 's'} in progress, <b>${waiting}</b> waiting for an opponent.`);
+            } else if (st === 'lobby') setBanner('info', `✅ You're in, <b>${esc(ON.myName)}</b>! Waiting for the host to start the tournament… (${n} player${n === 1 ? '' : 's'} so far)`);
+            else if (me && me.state === 'waiting') setBanner('ok', `<span class="spin">🔍</span> Looking for an opponent… (${waiting} player${waiting === 1 ? '' : 's'} waiting)`);
+            else if (me && me.state === 'playing') setBanner('ok', '🎮 Your game is starting…');
+            else if (me && Date.now() - ON.readySent < 3000) setBanner('ok', '<span class="spin">🔍</span> Looking for an opponent…');
+            else if (me) setBanner('info', `Ready for another game?<br><button class="control-btn go" onclick="onlineReady()">▶ I'm Ready</button>`);
+            else setBanner('warn', 'Waiting for the host…');
+        } else setBanner('', '');
+
+        // ---- panels ----
+        if (v) {
+            $('rv-board').innerHTML = boardHtml(v, { host: isHost && st !== 'finished' });
+            $('rv-live').innerHTML = liveHtml(v);
+            const played = v.players.reduce((a, p) => a + p.gp, 0) / 2;
+            $('rv-stats').innerHTML = `<span><b>${v.players.filter(p => p.on).length}</b> online</span><span><b>${v.players.filter(p => p.state === 'waiting' && p.on).length}</b> waiting</span><span><b>${played}</b> games completed</span>`;
+        } else {
+            $('rv-board').innerHTML = '<div class="empty">Waiting for the room…</div>';
+            $('rv-live').innerHTML = ''; $('rv-stats').innerHTML = '';
+        }
+    }
+    function openLb() { $('lb-modal').style.display = 'flex'; renderLbModal(); }
+    function closeLb() { $('lb-modal').style.display = 'none'; }
+    function renderLbModal() {
+        $('lb-body').innerHTML = ON.view ? boardHtml(ON.view) : '<div class="empty">No data yet.</div>';
+    }
+
+    /* =====================================================================
+       UI: final results + confetti
+       ===================================================================== */
+    function maybeShowFinal() {
+        if (ON.finalShown) return;
+        // If I'm still reading my last game result, give it a moment first.
+        if (curScreen === 'game' && om && om.over && !ON.finalT) { ON.finalT = setTimeout(showFinal, 2500); return; }
+        if (curScreen === 'game' && ON.finalT) return;
+        showFinal();
+    }
+    function showFinal() {
+        if (!ON.view || ON.view.st !== 'finished' || ON.finalShown && curScreen === 'final') return;
+        clearTimeout(ON.finalT);
+        const first = !ON.finalShown;
+        ON.finalShown = true;
+        store.del('cstl-session', true);
+        if (ON.role === 'host') store.del(HOST_SAVE_KEY);
+        showScreen('final');
+        renderFinal(first);
+    }
+    function confettiBurst(opts) {
+        if (typeof confetti !== 'function') return;
+        confetti(Object.assign({ zIndex: 5000, disableForReducedMotion: true }, opts));
+    }
+    function confettiCannons(ms) {
+        const end = Date.now() + ms;
+        (function frame() {
+            confettiBurst({ particleCount: 6, angle: 60, spread: 60, origin: { x: 0, y: 0.75 } });
+            confettiBurst({ particleCount: 6, angle: 120, spread: 60, origin: { x: 1, y: 0.75 } });
+            if (Date.now() < end) requestAnimationFrame(frame);
+        })();
+    }
+    function celebrate(place) {
+        if (place === 1) { confettiBurst({ particleCount: 160, spread: 110, origin: { y: 0.6 } }); confettiCannons(3500); }
+        else if (place === 2) { confettiBurst({ particleCount: 110, spread: 90, origin: { y: 0.65 } }); confettiCannons(1200); }
+        else { confettiBurst({ particleCount: 80, spread: 80, origin: { y: 0.7 } }); }
+    }
+    function renderFinal(animate) {
+        const v = ON.view, ranked = rankPlayers(v.players, v.set.rb), byScore = v.set.rb === 'score';
+        const me = ranked.find(p => p.id === ON.myId);
+        const played = ranked.filter(p => p.gp > 0);
+        const groups = { 1: [], 2: [], 3: [] };
+        played.forEach(p => { if (p.place <= 3) groups[p.place].push(p); });
+
+        // personal banner
+        const meEl = $('fv-me');
+        if (me && me.gp > 0) {
+            const top = me.place <= 3;
+            meEl.innerHTML = `<div class="banner ${top ? 'ok' : 'info'}" style="font-size:1.15rem;">${top ? ['🥇', '🥈', '🥉'][me.place - 1] + ' ' : ''}You finished <b>${ordinal(me.place)}</b> of ${played.length} players with <b>${me.pts} point${me.pts === 1 ? '' : 's'}</b> (score ${me.score}, record ${me.w}-${me.d}-${me.l}).${top ? '<br>Congratulations! 🎉' : '<br>Great playing – thanks for taking part!'}</div>`;
+        } else if (me) meEl.innerHTML = '<div class="banner info">You did not get to play a game this time – thanks for joining!</div>';
+        else meEl.innerHTML = '';
+
+        // podium
+        const pod = $('fv-podium');
+        const cols = [2, 1, 3].filter(pl => groups[pl].length);
+        pod.innerHTML = cols.map(pl => {
+            const g = groups[pl], p0 = g[0];
+            const big = byScore ? `${p0.score} score` : `${p0.pts} pts`, small = byScore ? `${p0.pts} pts` : `score ${p0.score}`;
+            return `<div class="pod pod-${pl} ${animate ? 'hidden' : ''}" id="pod-${pl}">
+                <div class="pod-names">${g.map(p => `<div>${esc(p.name)}</div>`).join('')}</div>
+                <div class="pod-bar"><span class="pod-medal">${['🥇', '🥈', '🥉'][pl - 1]}</span><span class="pod-place">${ordinal(pl)}</span><span class="pod-pts">${big}</span><span class="pod-sub">${small}</span></div>
+            </div>`;
+        }).join('') || '<div class="empty" style="align-self:center;">No games were played.</div>';
+        $('fv-board').innerHTML = boardHtml(v);
+
+        const tableCard = $('fv-table-card');
+        if (!animate) { cols.forEach(pl => $('pod-' + pl).classList.remove('hidden')); tableCard.classList.remove('fade-hidden'); return; }
+
+        // staggered reveal: 3rd -> 2nd -> 1st, then the full table
+        let t = 600;
+        [3, 2, 1].filter(pl => groups[pl].length).forEach(pl => {
+            setTimeout(() => {
+                const el = $('pod-' + pl); if (el) el.classList.remove('hidden');
+                const iAmThere = me && me.gp > 0 && me.place === pl;
+                if (iAmThere) celebrate(pl);                                     // my device celebrates if I'm top 3
+                else if (ON.role === 'host' && pl === 1) celebrate(1);          // the host / projector screen celebrates the winner
+            }, t);
+            t += 1500;
+        });
+        setTimeout(() => tableCard.classList.remove('fade-hidden'), t);
+    }
+
+    /* ---------- startup: invite links, form shortcuts, auto-rejoin after a refresh ---------- */
+    (function onlineInit() {
+        ['join-code', 'join-name'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') joinSubmit(); }));
+        $('join-code').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4); });
+        $('host-name-in').addEventListener('keydown', e => { if (e.key === 'Enter') hostCreateRoom(); });
+        let r = '';
+        try { r = (new URLSearchParams(location.search).get('room') || '').trim(); } catch (e) {}
+        const sess = store.get('cstl-session', true);
+        if (sess && sess.room && (!r || r === sess.room)) { joinRoom(sess.room, sess.name); return; }   // refreshed mid-tournament
+        if (/^\d{4}$/.test(r)) openJoin(r);                                                              // invite link
+    })();
 </script>
 <script src="https://nugget-maths.co.nz/notice.js" defer></script>
 </body>
